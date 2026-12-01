@@ -6,7 +6,7 @@
 (function (G) {
 'use strict';
 if (G.Profile && G.Profile.version) return;
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const ID_KEY = 'profile:me';              // name + avatar, shared by all games on this site
 const gameKey = g => 'profile:' + g;      // one stats record per game
 const START = 1200, K_NEW = 40, K = 24, NEW_GAMES = 10, FLOOR = 100;
