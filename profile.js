@@ -342,7 +342,8 @@ function onClick(e) {
   if (t === ov) { closePanel(); return; }
   const b = t.closest && t.closest('[data-pf],[data-tab],[data-av]');
   if (!b) return;
-  if (b.dataset.tab) { tab = b.dataset.tab; const body = ov.querySelector('.pf-body'); if (body) body.dataset.show = tab; ov.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === tab))); return; }
+  // the page's own tab bar also listens for [data-tab]: without this it opens a tab that doesn't exist (blank screen)
+  if (b.dataset.tab) { e.stopPropagation(); tab = b.dataset.tab; const body = ov.querySelector('.pf-body'); if (body) body.dataset.show = tab; ov.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === tab))); return; }
   if (b.dataset.av) { setAvatar(b.dataset.av); ov.querySelectorAll('[data-av]').forEach(x => x.setAttribute('aria-checked', String(x.dataset.av === me.avatar))); const h = ov.querySelector('.pf-me .pf-av'); if (h) h.outerHTML = avatarSVG(me.avatar, 46); return; }
   const k = b.dataset.pf;
   if (k === 'close') closePanel();
