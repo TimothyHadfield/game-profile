@@ -3,7 +3,7 @@
  *   await check({ game: 'cribbage', url, out, start, resume, leave, again, off, finish, need: ['sc', 'k'], x: ['hand'] });
  * Steps (each gets the page): start = new-game screen -> playing; leave = tap quit; resume = after a reload;
  * again = start another game while one is open (optional); off = check that help is off (optional);
- * finish = play the game on screen to its end. need / x = fields the finished record must have. */
+ * slot = the record's slot when it isn't 'g' (an online game). finish = play the game on screen to its end. need / x = fields the finished record must have. */
 import { createRequire } from 'node:module';
 import path from 'node:path'; import os from 'node:os'; import fs from 'node:fs';
 const require = createRequire(import.meta.url);
@@ -21,7 +21,7 @@ export async function check(o) {
     if (o.init) await ctx.addInitScript(o.init);
     let reached = 0; if (o.localOnly) { const home = new URL(o.url).origin; await ctx.route(u => u.origin !== home && /^https?:$/.test(u.protocol), r => r.abort()); page.on('response', r => { if (/^http/.test(r.url()) && new URL(r.url()).origin !== home) reached++; }); }
     const shot = n => (o.out ? page.screenshot({ path: path.join(o.out, `${tag}-${n}.png`) }) : null);
-    const st = () => page.evaluate(() => ({ log: Profile.log(), open: Profile.openGame(), stats: Profile.stats(), chal: Profile.isChallenge() }));
+    const st = () => page.evaluate(k => ({ log: Profile.log(), open: Profile.openGame(k), stats: Profile.stats(), chal: Profile.isChallenge(k) }), o.slot || 'g');
     const markShown = () => page.evaluate(() => [...document.querySelectorAll('.pf-mark')].some(n => { const r = n.getBoundingClientRect(); return r.width > 20 && r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1 && [0.1, 0.9].every(f => { const e = document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2); return e && (n === e || n.contains(e) || (getComputedStyle(n).pointerEvents === 'none' && e.contains(n))); }); }));
     const load = async () => { await page.goto(o.url, { waitUntil: 'load' }); await page.waitForFunction(() => window.Profile && Profile.version >= '2'); await page.waitForTimeout(400); if (o.ready) await o.ready(page); };
     try {
