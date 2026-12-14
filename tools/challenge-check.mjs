@@ -51,12 +51,12 @@ export async function check(o) {
         await dlg.waitFor({ state: 'visible' }); ok(/loss/.test(await dlg.textContent()), `${tag}: quitting says it counts as a loss`); await shot('3-quit');
         await dlg.locator('[data-a="0"]').click(); s = await st(); ok(s.open && s.open.i === id && s.log.length === 0, `${tag}: Keep playing keeps it`);
         await o.leave(page); await dlg.locator('[data-a="1"]').click(); await page.waitForTimeout(500); s = await st();
-        ok(s.log.length === 1 && s.log[0].r === 'a' && s.log[0].c === 1 && s.stats.losses === 1 && !s.open, `${tag}: quit = one abort, one loss`);
+        ok(s.log.length === 1 && s.log[0].r === 'a' && s.log[0].c === 1 && s.stats.losses === 1 && (!s.open || s.open.i !== id), `${tag}: quit = one abort, one loss`);
         if (o.home) await o.home(page);
         if (o.lost) {   // the save disappears while the page is closed
           if (o.setup) await o.setup(page);
-          await o.start(page); await page.waitForTimeout(400); await page.evaluate(o.lost); await load(); s = await st();
-          ok(s.log.length === 2 && s.log[1].r === 'a' && !s.open, `${tag}: page closed and the save gone = abort`);
+          await o.start(page); await page.waitForTimeout(400); const b4 = await st(); await page.evaluate(o.lost); await load(); s = await st();
+          ok(b4.open && b4.open.c === 1 && s.log.length === b4.log.length + 1 && s.log.at(-1).r === 'a' && s.log.at(-1).i === b4.open.i && (!s.open || s.open.i !== b4.open.i), `${tag}: page closed and the save gone = abort`);
         }
         const n0 = (await st()).log.length;
         if (o.setup) await o.setup(page);
