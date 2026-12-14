@@ -13,10 +13,13 @@ export async function check(o) {
   const bad = [], ok = (c, t) => { console.log((c ? 'ok   ' : 'FAIL ') + t); if (!c) bad.push(t); };
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
   const run = async (tag, engine, ctxOpt, full) => {
-    const b = await pw[engine].launch(), ctx = await b.newContext(ctxOpt), page = await ctx.newPage();
+    // localOnly: only the page's own server is reachable (games whose page opens a live database by itself). A dead proxy for
+    // everything else plus no service worker: ctx.route alone lets a service worker's page through (seen in WebKit).
+    const b = await pw[engine].launch(o.localOnly ? { proxy: { server: 'http://127.0.0.1:9', bypass: '127.0.0.1,localhost' } } : {}), ctx = await b.newContext(o.localOnly ? { ...ctxOpt, serviceWorkers: 'block' } : ctxOpt), page = await ctx.newPage();
     page.setDefaultTimeout(o.timeout || 15000);
     const errs = []; page.on('pageerror', e => errs.push(e.message)); page.on('dialog', d => d.accept());
     if (o.init) await ctx.addInitScript(o.init);
+    let reached = 0; if (o.localOnly) { const home = new URL(o.url).origin; await ctx.route(u => u.origin !== home && /^https?:$/.test(u.protocol), r => r.abort()); page.on('response', r => { if (/^http/.test(r.url()) && new URL(r.url()).origin !== home) reached++; }); }
     const shot = n => (o.out ? page.screenshot({ path: path.join(o.out, `${tag}-${n}.png`) }) : null);
     const st = () => page.evaluate(() => ({ log: Profile.log(), open: Profile.openGame(), stats: Profile.stats(), chal: Profile.isChallenge() }));
     const markShown = () => page.evaluate(() => [...document.querySelectorAll('.pf-mark')].some(n => { const r = n.getBoundingClientRect(); return r.width > 20 && r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1 && [0.1, 0.9].every(f => { const e = document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2); return e && (n === e || n.contains(e) || (getComputedStyle(n).pointerEvents === 'none' && e.contains(n))); }); }));
@@ -77,6 +80,7 @@ export async function check(o) {
       await page.evaluate(() => Profile.openPanel()); await page.waitForTimeout(350); await shot('4-stats');
       ok(await page.evaluate(() => { const p = document.querySelector('.pf-panel').getBoundingClientRect(), b = document.querySelector('.pf-body'); return p.right <= innerWidth + 1 && b.scrollWidth <= b.clientWidth + 1; }), `${tag}: the Stats tab fits`);
     } catch (e) { ok(false, `${tag}: ${String(e.message).split('\n')[0]}`); await shot('x-fail'); }
+    if (o.localOnly) ok(!reached, `${tag}: nothing outside this computer was reached (${reached})`);
     ok(!errs.length, `${tag}: no page errors ${errs.slice(0, 2).join(' | ')}`);
     await b.close();
   };
