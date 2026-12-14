@@ -132,6 +132,8 @@ The old list of recent games (30 at most) comes in once, as regular games with o
   Old stats untouched; a game that only swaps the files keeps working and still gets a basic log.
   Includes the tab-bar fix some games had as 1.1.1.
 
+- **1.1.1** (2026-12-01): a tap on a panel tab no longer reaches the page's own `[data-tab]` handler (it blanked
+  the page in Carcassonne, Coup, Exploding Kittens, Monopoly, Mystery Face, Risk and Texas Hold'em).
 - **1.1.0** (2026-10-27): no empty "Vs the computer" heading for games without computer levels
   (Wavelength); "Drawn" columns hidden in games that can't draw (Clue): `init({ draws })`, by default
   shown only once a draw is recorded. Games already using 1.0.x need no code change.
