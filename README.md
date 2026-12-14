@@ -84,7 +84,53 @@ come from the game's `--card --line --text --muted --accent --good --bad` variab
 fields dropped, at most 30 recent games and 120 daily days), so a hand-edited or old file can't
 break the page.
 
-## 3. Changelog
+## 3. Game log and challenge games (2.0)
+
+One record per game, so the Stats tab can show win rate, range, trend over time, splits (players,
+turn order, level, mode, rules, your own words) and averages. **Every game calls these:**
+
+```js
+Profile.init({ ...,
+  log: {                                  // names for the Stats tab; all optional
+    scoreName: "Points", othersName: "Best opponent", low: true /* low score wins */, roundsName: "Hands",
+    seatTitle: "First deal", seats: { 1: "You dealt", 2: "They dealt" },   // default "Went first / 2nd / …"
+    par: false | q => 0.5,                // an average player's win rate; default 1 / players. false = co-op
+    note: "Counted apart. Quitting is a loss.",                            // under the switch
+    x: { hand: { name: "Average hand", dp: 1, pct: false }, role: { name: "Role", words: { l: "Liberal" } } },
+    // x = this game's own numbers (averaged) and words (words: {} or true -> you can filter by it)
+  } });
+
+Profile.begin({ key, slot, mode, level, players, seat, opp: [levels], variant, seed, daily, challenge })
+//   when a game starts AND when it is picked up again. Same key as the open record = picked up; any other
+//   key = the open game was abandoned (challenge: abort + loss). slot (default "g"): use "online" for rooms.
+//   seat = place in the turn order, 1 = you started. challenge: leave out to follow the switch.
+Profile.recordResult({ ..., log: { slot, score, others: [..], rounds, seat, players, opp, variant, help, x: {..}, abort } })
+//   closes the open record. log: false = keep it out of the log. abort: true = given up (e.g. a Daily quit).
+Profile.settle(resumable, slot)   // on load: false = nothing to pick up, so an open game was abandoned
+Profile.abandon(slot)             // the player quit / threw the save away
+Profile.confirmQuit(slot, { title, ok })  // -> Promise<bool>; asks only if a challenge game is open
+Profile.isChallenge(slot)         // turn undo / hints off; stays true on the end screen
+Profile.used("undo")              // remembered on the open record
+```
+
+- Switch: `<div data-pf-challenge></div>` on the new-game screen (or `Profile.challengeHTML()` in a template;
+  call `Profile.refreshChallenge()` after adding the empty div late). Off by default, remembered per game.
+- Mark: `<span data-pf-mark></span>` in the game's header (or `Profile.markHTML()`).
+- `?stats` in the page's address opens the Stats tab (the Hub links that way).
+- A regular game left early is noted after 30 s of play and never counts as a loss.
+
+**Storage**: `gamelog:<game>` (records), `gamelog:<game>:open` (games going on), `gamelog:<game>:challenge`
+(the switch). About 170 characters per game. Safari and Chrome both give the whole site 5.2 million
+characters (measured 2026-12-14), so ~30,000 games in all; one game keeps 3,000 in detail, then its oldest
+regular games become totals. If storage is ever full, old details are dropped, never the newest game.
+The old list of recent games (30 at most) comes in once, as regular games with only what was known.
+
+## 4. Changelog
+
+- **2.0.0** (2026-12-14): game log, challenge games, Stats tab (chart, filters, splits, averages, game list),
+  Export / Import adds games together instead of replacing, `allGames()` + `exportAll()` for the Hub.
+  Old stats untouched; a game that only swaps the files keeps working and still gets a basic log.
+  Includes the tab-bar fix some games had as 1.1.1.
 
 - **1.1.0** (2026-10-27): no empty "Vs the computer" heading for games without computer levels
   (Wavelength); "Drawn" columns hidden in games that can't draw (Clue): `init({ draws })`, by default

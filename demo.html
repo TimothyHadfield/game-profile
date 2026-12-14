@@ -25,8 +25,12 @@
 </head>
 <body>
 <main>
-  <header><h1>Game Profile demo</h1><button class="pf-open" id="me" type="button"></button></header>
+  <header><h1>Game Profile demo <span data-pf-mark></span></h1><button class="pf-open" id="me" type="button"></button></header>
   <section><h2>Record a result vs the computer</h2><div class="grid" id="levels"></div></section>
+  <section><h2>Challenge game</h2><div data-pf-challenge></div><div class="grid">
+    <button class="s" data-x="begin">Start a game</button><button class="s" data-x="quit">Quit it</button>
+    <button class="s" data-x="sample">Add 30 sample games</button><button class="s" data-x="sample500">Add 500</button>
+  </div></section>
   <section><h2>Other</h2><div class="grid">
     <button class="s" data-x="friends">2-player game</button>
     <button class="s" data-x="daily">Daily game (win)</button>
@@ -37,7 +41,7 @@
 </main>
 <script src="profile.js"></script>
 <script>
-  let shift = 0;
+  let shift = 0, seq = 0;
   const levels = [
     { id: 'beginner', name: 'Beginner', rating: 800 }, { id: 'easy', name: 'Easy', rating: 1200 },
     { id: 'medium', name: 'Medium', rating: 1500 }, { id: 'strong', name: 'Strong', rating: 1700 }, { id: 'perfect', name: 'Perfect', rating: 2100 },
@@ -51,13 +55,27 @@
       { id: 'ten', title: 'Regular', desc: 'Play 10 games', test: c => c.stats.games >= 10 },
       { id: 'daily3', title: 'Every day', desc: '3-day daily streak', test: c => c.daily.streak >= 3 },
     ],
-    modes: { friends: { name: '2 players' } },
+    modes: { friends: { name: '2 players' }, online: { name: 'Online' } },
+    log: { roundsName: 'Hands', scoreName: 'Points', seats: { 1: 'You dealt', 2: 'They dealt' }, seatTitle: 'First deal', x: { hand: { name: 'Average hand' }, crib: { name: 'Average crib' }, skunks: { name: 'Skunks', dp: 2 } } },
     daily: { title: 'Daily game', onPlay: () => rec({ level: 'medium', won: true, daily: true }) },
     now: () => new Date(Date.now() + shift * 864e5),
     onChange: what => { if (what === 'me' || what === 'import') paintMe(); },
   });
   const out = document.getElementById('out');
   const rec = o => { out.textContent = JSON.stringify(Profile.recordResult(o), null, 1); };
+  // made-up games spread over the last weeks, getting a little better
+  function sample(n) {
+    const r = Profile.daily.rng('2026-01-01', 'sample'), keep = shift;
+    for (let i = 0; i < n; i++) {
+      shift = keep - (n - i) * (n > 99 ? .4 : .7);
+      const won = r() < .38 + .3 * i / n, lv = levels[1 + Math.floor(r() * 3)].id, seat = r() < .5 ? 1 : 2;
+      Profile.begin({ key: 's' + i + Math.random(), level: lv, players: 2, seat, challenge: r() < .4 });
+      shift += .006 + r() * .01;
+      if (r() < .05) { Profile.abandon(); continue; }
+      Profile.recordResult({ mode: 'computer', level: lv, won, quiet: true, score: won ? 121 : 85 + Math.floor(r() * 35), log: { others: [won ? 80 + Math.floor(r() * 40) : 121], rounds: 8 + Math.floor(r() * 4), x: { hand: 6.5 + r() * 3 + (won ? .6 : 0), crib: 3.5 + r() * 2.5, skunks: won && r() < .15 ? 1 : 0 } } });
+    }
+    shift = keep; out.textContent = n + ' sample games added.';
+  }
   function paintMe() { document.getElementById('me').innerHTML = Profile.avatarSVG(Profile.avatar, 28) + 'My stats'; }
   paintMe();
   document.getElementById('me').onclick = () => Profile.openPanel();
@@ -66,6 +84,9 @@
     const b = e.target.closest('button.s'); if (!b) return;
     if (b.dataset.l) rec({ mode: 'computer', level: b.dataset.l, won: b.dataset.r === 'w' });
     const x = b.dataset.x;
+    if (x === 'begin') Profile.confirmQuit('g', { title: 'Give up the challenge game?', ok: 'Start new' }).then(ok => { if (ok) { Profile.begin({ key: ++seq + '-' + Date.now(), level: 'medium', players: 2, seat: 1 }); out.textContent = 'Game started.'; } });
+    if (x === 'quit') Profile.confirmQuit().then(ok => { if (ok) { Profile.abandon(); out.textContent = 'Left.'; } });
+    if (x === 'sample' || x === 'sample500') sample(x === 'sample' ? 30 : 500);
     if (x === 'friends') rec({ mode: 'friends', won: null });
     if (x === 'daily') rec({ level: 'medium', won: true, daily: true });
     if (x === 'day') { shift++; out.textContent = 'Now pretending it is ' + Profile.daily.date(); }
