@@ -175,6 +175,21 @@ test('a save from 1.1 loses nothing: totals stay, the recent list comes in as re
   P = page(); assert.equal(P.log().length, 2, 'only once');
 });
 
+test('begin() can be called on every redraw: details are filled in later, a finished game never reopens', () => {
+  let P = fresh();
+  P.begin({ key: 'room1', challenge: true, slot: 'online' }); P.begin({ key: 'room1', slot: 'online', seat: 2, players: 4 });
+  assert.equal(P.openGame('online').f, 2); assert.equal(P.openGame('online').c, 1);
+  P.recordResult({ mode: 'online', won: true, log: { slot: 'online' } });
+  assert.equal(P.begin({ key: 'room1', slot: 'online' }), null); P = page(); assert.equal(P.begin({ key: 'room1', slot: 'online' }), null);
+  assert.equal(P.log().length, 1); assert.equal(P.log()[0].n, 4);
+  assert.ok(P.begin({ key: 'room2', slot: 'online' }));
+});
+
+test('the host closes the room: not your loss, even in a challenge game', () => {
+  const P = fresh(); P.begin({ key: 'r', slot: 'online', challenge: true }); pass(5); P.cancel('online');
+  assert.equal(P.stats().losses, 0); assert.equal(P._.summarize(P.log()).g, 0); assert.equal(P.openGame('online'), null);
+});
+
 test('two tabs with the same game: one record; a new game in one tab does not end the other one twice', () => {
   const A = fresh(); A.begin({ key: 'a', challenge: true });
   const B = page(); B.begin({ key: 'a' });

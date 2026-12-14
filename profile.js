@@ -258,7 +258,7 @@ function roll(L, n) {
   for (let k = 0; k < n && L.g.length; k++) {
     let i = L.g.findIndex(q => !q.c); if (i < 0) i = 0;
     const q = L.g.splice(i, 1)[0];
-    if (q.r === 'a' && !q.c) continue;
+    if (left(q)) continue;
     L.old.g++; if (q.r === 'w') L.old.w++; else if (q.r === 'd') L.old.d++; else if (q.r !== 'p') L.old.l++;
   }
 }
@@ -319,7 +319,12 @@ function begin(o) {
   if (!st) load();
   const slot = o.slot || 'g', key = o.key == null ? null : String(o.key).slice(0, 60);
   let all = readOpen(), cur = all[slot];
+  if (key != null && !cur && all[slot + '~'] === key) return null;   // that game is already over and recorded
   if (cur && key != null && cur.key === key) {
+    let more = false;   // things only known later (who started, who joined)
+    [['l', o.level], ['n', o.players], ['f', o.seat], ['o', o.opp], ['v', o.variant], ['sd', o.seed]].forEach(([k, v]) => { if (cur[k] == null && v != null) { cur[k] = v; more = true; } });
+    if (more) writeOpen(all);
+    if (live[slot] && live[slot].id === cur.i) return cur;
     live[slot] = { id: cur.i, t: hiddenNow() ? null : secs() };
     sticky[slot] = !!cur.c; refreshChallenge(); return cur;
   }
@@ -344,14 +349,21 @@ function abandon(slot, any) {
   if (cur && live[slot] && live[slot].id !== cur.i) { delete live[slot]; if (!any) cur = null; }
   if (!cur) { refreshChallenge(); return null; }
   if (cur.c) recordResult({ mode: cur.m, level: cur.l, won: false, daily: !!cur.y, quiet: true, log: { slot, abort: true } });
-  else { const q = takeOpen(slot); if (cnt(q.u) >= MIN_QUIT) addGame(Object.assign(q, { e: secs(), r: 'a' })); emit('log'); }
+  else { const q = takeOpen(slot); if (cnt(q.u) >= MIN_QUIT) addGame(Object.assign(q, { e: secs(), r: 'a', y: 0 })); emit('log'); }
   sticky[slot] = false; refreshChallenge();
   return cur;
+}
+/** The game ended through no fault of the player (the host closed the room): noted as left, never a loss. */
+function cancel(slot) {
+  slot = slot || 'g';
+  const q = takeOpen(slot); sticky[slot] = false;
+  if (q && cnt(q.u) >= MIN_QUIT) addGame(Object.assign(q, { e: secs(), r: 'a', c: 0, y: 0 }));
+  refreshChallenge(); return q;
 }
 function takeOpen(slot) {
   tick(false);
   const all = readOpen(), q = all[slot];
-  if (q) { delete all[slot]; writeOpen(all); }
+  if (q) { delete all[slot]; if (q.key != null) all[slot + '~'] = q.key; writeOpen(all); }
   delete live[slot];
   return q || null;
 }
@@ -447,7 +459,8 @@ function logInit() {
 }
 
 // ---- reading the log (pure) ----
-const counts = q => q.r === 'w' || q.r === 'l' || q.r === 'd' || (q.r === 'a' && !!q.c);   // what a win rate is made of
+const left = q => q.r === 'a' && !q.c && !q.y;   // a regular game left early: noted, never a loss (a Daily left is a loss, as always)
+const counts = q => q.r !== 'p' && !left(q);   // what a win rate is made of
 const oppLevel = q => q.l || (q.o && q.o.length ? (q.o.every(v => v === q.o[0]) ? q.o[0] : 'mixed') : null);
 /** The value of one thing you can sort by (players, seat, level, mode, variant, or a word the game records). */
 function dim(q, k) {
@@ -486,7 +499,7 @@ function summarize(list) {
   const dec = [], par = [];
   list.forEach(q => {
     if (q.r === 'p') s.played++;
-    if (q.r === 'a' && !q.c) s.quits++;
+    if (left(q)) s.quits++;
     if (!counts(q)) return;
     dec.push(q); s.g++;
     if (q.r === 'w') { s.w++; s.cur = s.cur > 0 ? s.cur + 1 : 1; } else if (q.r === 'd') { s.d++; s.cur = 0; }
@@ -570,7 +583,7 @@ function exportAll() {
 }
 /** Counts one logged game into the totals (used when two devices' games are put together). */
 function tally(s, q) {
-  if (q.r === 'a' && !q.c) return;
+  if (left(q)) return;
   const r = q.r === 'a' ? 'l' : q.r;
   s.games++; if (r === 'w') s.wins++; else if (r === 'l') s.losses++; else if (r === 'd') s.draws++;
   const m = q.m || 'computer', bm = s.byMode[m] || (s.byMode[m] = blankRec()); bm.g++; if (r !== 'p') bm[r]++;
@@ -740,7 +753,7 @@ function statsHTML() {
 }
 /** Games from before the log (or rolled up) have totals only: say so instead of hiding them. */
 function olderLine(L, skip) {
-  const n = st.games - L.g.filter(q => !(q.r === 'a' && !q.c)).length;
+  const n = st.games - L.g.filter(q => !left(q)).length;
   return !skip && n > 0 ? `<p class="pf-none">Plus ${n} older game${n === 1 ? '' : 's'} with totals only (Levels tab).</p>` : '';
 }
 function breakHTML(list) {
@@ -986,7 +999,7 @@ const Profile = {
   version: VERSION, init, recordResult, openPanel, closePanel, onChange, setName, setAvatar, avatarSVG, reset,
   export: exportJSON, exportAll, import: importJSON, daily,
   // game log + challenge games
-  begin, settle, abandon, used, isChallenge, challengeOn, setChallenge, challengeHTML, markHTML, confirmQuit, refreshChallenge,
+  begin, settle, abandon, cancel, used, isChallenge, challengeOn, setChallenge, challengeHTML, markHTML, confirmQuit, refreshChallenge,
   log: () => readLog(cfg.game).g.slice(), openGame: slot => readOpen()[slot || 'g'] || null, allGames,
   isOpen: () => !!(ov && ov.isConnected),
   stats: () => snapshot(),

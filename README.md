@@ -108,6 +108,8 @@ Profile.recordResult({ ..., log: { slot, score, others: [..], rounds, seat, play
 //   closes the open record. log: false = keep it out of the log. abort: true = given up (e.g. a Daily quit).
 Profile.settle(resumable, slot)   // on load: false = nothing to pick up, so an open game was abandoned
 Profile.abandon(slot)             // the player quit / threw the save away
+Profile.cancel(slot)              // ended through no fault of the player (host closed the room): never a loss
+//   begin() may be called on every redraw: same key = no-op that fills in what was missing; a finished key never reopens.
 Profile.confirmQuit(slot, { title, ok })  // -> Promise<bool>; asks only if a challenge game is open
 Profile.isChallenge(slot)         // turn undo / hints off; stays true on the end screen
 Profile.used("undo")              // remembered on the open record
