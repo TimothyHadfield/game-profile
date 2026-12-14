@@ -37,6 +37,7 @@ Profile.init({
   achievements: [{ id, title, desc, test: ctx => bool }, ...], // test may throw: treated as false
   modes: { friends: { name: "2 players" }, online: { name: "Online" } },  // names in the panel; { hide: true } hides one
   daily: { title: "Daily game", onPlay: () => startDaily() },  // omit for no Daily tab
+  elo: false,                         // no rating line in the panel (games without rated levels)
   draws: true | false,                // "Drawn" columns; omit = shown only once a draw is recorded
   name: "Tim",                        // used only if the profile has no name yet
   toast: true,                        // show the achievement banner (plays FX "ding" if game-fx is loaded)

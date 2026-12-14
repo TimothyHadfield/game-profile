@@ -190,6 +190,17 @@ test('the host closes the room: not your loss, even in a challenge game', () => 
   assert.equal(P.stats().losses, 0); assert.equal(P._.summarize(P.log()).g, 0); assert.equal(P.openGame('online'), null);
 });
 
+test('elo: false keeps the level table but no rating, and no awards tab without awards', () => {
+  const P = fresh({ elo: false }); play(P, true);
+  assert.deepEqual(P.stats().byLevel.hard, { g: 1, w: 1, l: 0, d: 0 }); assert.equal(P.stats().elo.games, 0);
+  assert.doesNotMatch(P._.panelHTML(), /Elo|data-tab="awards"/);
+});
+
+test("a game whose own rule makes leaving a loss (Daily, rated games): the log and the totals agree", () => {
+  const P = fresh(); P.begin({ key: 1, challenge: false }); P.recordResult({ level: 'hard', won: false, daily: true, log: { abort: true } });
+  assert.equal(P.stats().losses, 1); assert.deepEqual([P.log()[0].r, P._.summarize(P.log()).l, P._.summarize(P.log()).quits], ['a', 1, 0]);
+});
+
 test('two tabs with the same game: one record; a new game in one tab does not end the other one twice', () => {
   const A = fresh(); A.begin({ key: 'a', challenge: true });
   const B = page(); B.begin({ key: 'a' });
