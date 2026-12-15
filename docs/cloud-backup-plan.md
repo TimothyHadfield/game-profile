@@ -24,8 +24,15 @@ Every game's log (and, later, Expert replays) copies itself automatically to the
 - Security rules: read/write only by that uid, never anonymous; size and field limits; emulator tests must fail on the old rules first, then pass; deploy only after tests pass.
 - Rolled out to all 30 games by re-copying the kit (README steps), with the kit's checks.
 
+## Built to scale and to analyze (Tim 12-15: "good for quickly analyzing many games and also having many other people start using the cite?")
+- **Packed, not one doc per game.** Games are stored in chunk docs (`.../log/{year-month}` and `.../replays/{chunk}`, each ≤ ~500 KB, well under Firestore's 1 MiB doc limit). A visit reads only chunks changed since the last sync (`updatedAt` > last sync), usually 0–1 reads. One doc per game would cost ~1,000 reads per new device for a 1,000-game log; packed it is ~10.
+- **Writes:** one chunk write per finished game (batched if several finish offline).
+- **Analysis is not done in Firestore** (it has no real querying for stats). `tools/export.mjs` pulls the data into one local JSON/CSV file (Node + a Firebase admin key kept out of the repo: laptop file or a GitHub Actions secret), then analysis runs on that file in seconds: Tim's own log, all players' games vs each Expert build, replays for the exploit search. Expert *training* never needs this: it uses arena games.
+- **Many users:** each person's data is private to their own Google account (rules: owner only). People who don't sign in keep today's device-only log. Using other people's games for analysis or training is Tim's call (would need a line telling players); default: only Tim's own games are analyzed.
+- **Budget guard:** the kit counts its own reads/writes and stops syncing for the day before free limits (it catches up later), so it can never cost money; billing stays off.
+
 ## Cost ($0, reasoned)
-Firestore free tier: 1 GiB stored, 20k writes and 50k reads a day. Tim: ~1 write per finished game, a few reads per visit; 1,000 replays ≈ 3 MB. Online rooms already use the same project (~500 writes a Catan online game), still far below limits.
+Firestore free tier: 1 GiB stored, 20k writes and 50k reads a day. Per player: ~1 write per finished game, 0–2 reads per visit; 1,000 replays ≈ 3 MB. Backup alone fits roughly **hundreds of daily players** (e.g. 300 players × 20 games/day = 6k writes; storage 1 GiB ≈ 300k replays). **The real limit is online rooms on the same project:** ~500 writes per online Catan game → ~40 online games a day uses the whole 20k. If many people start playing online, that (not backup) is what needs a second free project or a lighter online design; flagged, not planned here.
 
 ## How this could be wrong
 - Google sign-in popup on iPhone Safari from GitHub Pages: worked for Mystery Face; check on Tim's phone once.
