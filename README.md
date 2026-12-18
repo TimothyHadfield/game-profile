@@ -7,7 +7,8 @@ computer levels, **achievements** (each game supplies its own list), a **Daily g
 (date-seeded random numbers, played today, daily streak) and a compact **"My stats" panel**.
 Export / import as a JSON file.
 
-Everything stays in `localStorage` on the player's device. No network, no Firebase, $0.
+Everything stays in `localStorage` on the player's device, $0. Since 2.1 a player who signs in with
+Google also gets an automatic cloud backup (section 4); without sign-in there is no network at all.
 Every storage access is wrapped in try/catch: with storage blocked (private mode, full, iframe)
 the profile keeps working in memory until the page closes. Nothing ever throws into the game.
 
@@ -128,7 +129,65 @@ characters (measured 2026-12-14), so ~30,000 games in all; one game keeps 3,000 
 regular games become totals. If storage is ever full, old details are dropped, never the newest game.
 The old list of recent games (30 at most) comes in once, as regular games with only what was known.
 
-## 4. Changelog
+## 4. Cloud backup and rating from the log (2.1)
+
+Signed in with Google (once per browser; the whole site shares it), every game's log and stats copy
+themselves to the free Firebase project **th-board-games** and come back after Safari wipes the device.
+Not signed in = no network at all, exactly as before. The game itself needs **no code change**.
+
+- Sign in: the account view (tap your name in My stats) has a "Back up my games" line. The popup opens
+  inside the tap (PATTERNS.md: redirect never completes on GitHub Pages); the SDK loads when that view opens.
+- Firestore: `games/{game}/users/{uid}/log/{YYYY-MM}` (that month's records as JSON text, UTC; months over
+  ~450 KB spill into `{YYYY-MM}_2`…), `…/log/stats` (the stats record), `backup/{uid}` (private list of games
+  with a backup), `profiles/{uid}` = `{ name, avatar, createdAt, updatedAt }` (name: the one set here, else the
+  Google first name; any signed-in account can read it, for Friends later). Rules: `_online/firestore.rules` block 10.
+- Sync: on load and ~1.5 s after each result: pull docs changed since the last visit (`updatedAt >`), merge by
+  record id, then push the queued months + stats in one transaction. A device behind another pulls first.
+  Offline: the queue stays in storage and goes later. Nothing is ever deleted in the cloud.
+- A wiped/new browser takes the cloud's stats as they are; a browser with its own games adds the other
+  device's games one by one (never double-counted: records have unique ids).
+- Budget guard: each browser stops at 1,500 reads / 300 writes a day (free tier: 50k / 20k) and resumes tomorrow.
+- **Rating**: each rated game's record carries its rating change `ed` (its level is `l`). Rating shown =
+  1200 + each device's pre-2.1 offset (once, `stats.elo.base`) + the sum of `ed` over the merged log, so every
+  device shows the same number. Start, K and which games are rated are unchanged.
+- Tests: `npm test` (merge, two devices offline, chunks, budget, signed out, rating); emulator page test:
+  from `_online`, `firebase emulators:exec --only firestore,auth --project th-board-games "node <kit>/test/emulator.page.mjs"`
+  (`?emu=host:authPort:firestorePort` in a page's address points it at the emulators).
+
+```js
+Profile.cloud.load()        // start loading the SDK (call when the account screen opens)
+Profile.cloud.signIn()      // -> Promise<{ ok, message }>; call DIRECTLY in the tap handler, no await before it
+Profile.cloud.signOut()     // games stay on the device
+Profile.cloud.user          // { uid, name, email } | null
+Profile.cloud.status        // off | loading | signed-out | syncing | ok | offline | paused | error
+Profile.cloud.info()        // { user, status, error, ready, queued, last, today: { reads, writes } }
+Profile.cloud.onChange(fn)  // fn(info) on sign-in/out and status changes; returns unsubscribe
+Profile.cloud.sync()        // this page's game + anything queued
+Profile.cloud.syncAll()     // every game in this browser + every game backed up before (the Hub)
+Profile.cloud.summary()     // [{ game, played, wins, rating, ratingN, last }] from this browser's (synced) data
+```
+
+**The Hub's "Me" tab** (same origin, no game loaded, no `init` needed):
+
+```js
+<script src="profile.js?v=2.1.0"></script>
+const C = Profile.cloud, box = document.querySelector('#me-backup');
+function paint(i = C.info()) {
+  box.innerHTML = i.user ? `Backed up · ${i.user.email} <button id="out">Sign out</button>`
+                         : `<button id="in" ${i.ready ? '' : 'disabled'}>Back up my games</button>`;
+  renderGames(C.summary());                       // played / wins / rating per game
+}
+C.onChange(i => { paint(i); if (i.status === 'ok') renderGames(C.summary()); });
+C.load().then(() => { paint(); if (C.user) C.syncAll(); });
+box.addEventListener('click', e => {               // signIn() runs inside the tap: the popup is allowed
+  if (e.target.id === 'in') C.signIn().then(r => r.ok ? C.syncAll() : alert(r.message));
+  if (e.target.id === 'out') C.signOut();
+});
+```
+
+## 5. Changelog
+- **2.1.0** (2026-12-18): cloud backup under Google sign-in (above), `Profile.cloud`; rating = start + changes
+  stored on each rated record (`ed`), the same on every device. Games only swap the files.
 
 - **2.0.0** (2026-12-14): game log, challenge games, Stats tab (chart, filters, splits, averages, game list),
   Export / Import adds games together instead of replacing, `allGames()` + `exportAll()` for the Hub.

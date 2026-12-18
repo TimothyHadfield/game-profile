@@ -4,7 +4,7 @@
 - 2026-12-15: "yeah I really don't want any data being deleted even if I don't use the cite for 7 days. Also I don't want to manually export/backup data from the board and card games cite at all."
 - Context: he asked whether storage is enough for full replays of games vs the new Expert computers (Catan plan, "Tracking" section).
 
-**Status:** NOTHING IS BUILT. Waiting for Tim's go.
+**Status:** BUILT 2026-12-18 as kit 2.1.0 (Tim said yes to a and b on 12-18). Differences from this plan: one stats doc per game (`log/stats`) next to the month chunks, a private `backup/{uid}` game list (so a wiped device finds every game), chunk data stored as JSON text (keeps Firestore's per-field indexing out). `tools/export.mjs` not built yet.
 
 ## Answer
 Every game's log (and, later, Expert replays) copies itself automatically to the existing free Firebase project **th-board-games**, under Tim's Google account. He signs in once with Google; after that every finished game is saved to the cloud by itself. If Safari ever wipes the phone's copy, the next visit (one Google tap if the sign-in was wiped too) brings everything back. Bonus: phone and laptop share one log.
