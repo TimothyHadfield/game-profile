@@ -99,6 +99,30 @@ for (const engine of ['webkit', 'chromium']) {
     await go(); await p.evaluate(() => { history.pushState({ screen: 'game' }, '', '#game'); window.then = () => history.back(); }); await ask(); await p.waitForTimeout(120); await p.click('.pf-dlg [data-a="1"]'); await p.waitForTimeout(400); s = await box(); ok(`${engine}: yes, then the game's own history.back() leaves its own screen`, s.at === '/demo.html' && s.answer === true && s.pops === 1, s); s = await back(); ok(`${engine}: and Back leaves`, s.at === '/hub', s);
     await go(); await p.evaluate(() => { window.then = () => history.pushState({ screen: 'home' }, '', '#home'); }); await ask(); await p.waitForTimeout(120); await p.click('.pf-dlg [data-a="1"]'); await p.waitForTimeout(400); s = await box(); ok(`${engine}: yes, then a new screen of the game`, s.at === '/demo.html#home', s); s = await back(); ok(`${engine}: Back from it is one step`, s.at === '/demo.html', s); s = await back(); ok(`${engine}: and then leaves`, s.at === '/hub', s);
   });
+  // a game whose menu has a history entry of its own (Checkers): the menu closes with history.back() just as a kit box opens
+  const box = async () => ({ ...await see(), ...await p.evaluate(() => ({ box: !!document.querySelector('.pf-ask'), answer: window.answer, state: history.state })) });
+  const menu = (what, when) => p.evaluate(([what, when]) => {
+    history.pushState({ layer: 'menu' }, '');
+    const open = () => { if (what === 'stats') { Profile.openPanel(); return; } window.answer = 'waiting'; Profile.confirmQuit('g', { always: true }).then(v => { window.answer = v; }); };
+    if (when === 'before') { history.back(); open(); } else { open(); if (when === 'after') history.back(); else setTimeout(() => history.back(), when); }
+  }, [what, when]);
+  for (const when of ['after', 'before', 15, 25, 35, 120]) await t(`menu ${when}`, async () => {
+    const tag = `${engine}: a menu steps back ${typeof when === 'number' ? when + ' ms after' : 'just ' + when} the box opens`;
+    await go(); await menu('ask', when); await p.waitForTimeout(400); s = await box(); ok(`${tag}: the box stays`, s.box && s.answer === 'waiting' && s.at === '/demo.html', s);
+    await back(); s = await box(); ok(`${tag}: Back closes it`, !s.box && s.answer === false && s.at === '/demo.html', s);
+    if (!(when > 30)) { s   /* later than that, the menu's own entry is under the box's: the game's to answer for */ = await back(); ok(`${tag}: and the next Back leaves`, s.at === '/hub', s); }
+    await go(); await menu('ask', when); await p.waitForTimeout(400); await p.click('.pf-dlg [data-a="1"]'); await p.waitForTimeout(250); s = await box(); ok(`${tag}: Quit = yes`, s.answer === true && s.at === '/demo.html', s);
+    await go(); await menu('stats', when); await p.waitForTimeout(400); s = await see(); ok(`${tag} (My stats): it stays open`, s.open && s.at === '/demo.html', s);
+    s = await back(); ok(`${tag} (My stats): Back closes it`, !s.open && s.at === '/demo.html', s);
+  });
+  await t('menu, quick answer', async () => {
+    await go(); await menu('ask', 'after'); await p.evaluate(() => document.querySelector('.pf-dlg [data-a="0"]')?.click()); await p.waitForTimeout(400); s = await box(); ok(`${engine}: answered while the menu is still stepping back`, s.answer === false && !s.box && s.at === '/demo.html', s);
+    s = await back(); ok(`${engine}: then one Back leaves`, s.at === '/hub', s);
+  });
+  await t('a back() that goes nowhere', async () => {
+    const q = await c.newPage(); await q.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort()); await q.goto(BASE + '/demo.html'); await q.evaluate(() => { history.go(5); Profile.openPanel(); }); await q.waitForTimeout(900);
+    await q.goBack({ timeout: 3000, waitUntil: 'commit' }).catch(() => {}); await q.waitForTimeout(250); const o = await q.evaluate(() => ({ at: location.pathname, open: !!document.querySelector('.pf-panel') })); ok(`${engine}: a step that goes nowhere doesn't switch Back off`, o.at === '/demo.html' && !o.open, o); await q.close();
+  });
   ok(`${engine}: no page errors`, !errs.length, errs);
   await b.close();
 }

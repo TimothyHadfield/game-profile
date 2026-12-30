@@ -1,6 +1,6 @@
 {
   "name": "game-profile",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "private": true,
   "description": "Local player profile, stats, Elo vs computer levels, achievements and a daily game for Tim's board game sites.",
   "scripts": {

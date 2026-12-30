@@ -232,6 +232,9 @@ itself after 4, 12, 28 and 58 s: the listen stream was seen stalling in WebKit. 
 for the other one's answer. The Rated mark goes once the match is decided.
 
 ## 5. Changelog
+- **2.4.3** (2026-12-30): a game's own menu that closes with `history.back()` just as a kit box opens (Checkers: Game >
+  New game) no longer closes that box. The kit watches the game's `history.back()` / `go()` calls and waits for them
+  (0.5 s at most), so only the phone's Back closes a box. Same for My stats opened from such a menu.
 - **2.4.2** (2026-12-30): the phone's Back on the `confirmQuit` box closes it (= Keep playing) instead of leaving the site.
   Its answer comes once the box's own history entry is gone (0.5 s at most), so a game may change its history right after.
 - **2.4.1** (2026-12-30): the kit listens for Back as soon as the file loads, not at `Profile.init`. In laptop Chrome a game
