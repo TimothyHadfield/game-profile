@@ -44,6 +44,7 @@ try {
     for (const won of [true, false]) { Profile.begin({ key: 'k' + won, level: 'medium', players: 2, seat: 1, challenge: false }); Profile.recordResult({ mode: 'computer', level: 'medium', won, score: won ? 121 : 90 }); }
     await Profile.cloud.sync();
   });
+  await A.waitForFunction(() => Profile.cloud.status !== 'syncing').catch(() => {}); // the timer after a result may have started one more sync
   const a = await state(A);
   ok(a.user && a.status === 'ok', `signed in and synced (status ${a.status})`);
   ok(a.ids.length === 2 && a.stats.games === 2, 'two games on device A');

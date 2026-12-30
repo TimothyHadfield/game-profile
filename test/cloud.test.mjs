@@ -89,6 +89,32 @@ test('first sign-in backs up everything; a wiped device gets it all back, same s
   assert.equal(B.P.name, 'Tim', 'name comes back from the profile doc');
 });
 
+const denied = () => Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+test('the first profile write lands but Safari sends it twice and the second is refused: the backup still finishes', async () => {
+  const srv = server(), ad = srv.adapter(), A = device();
+  for (let i = 0; i < 3; i++) play(A.P, true);
+  const real = ad.profile; let calls = 0;
+  ad.profile = async (uid, want) => { const had = srv.profiles.has(uid); const r = await real(uid, want); calls++; if (!had) throw denied(); return r; };
+  const seen = []; A.P.cloud.onChange(i => seen.push(i.status));
+  A.P.cloud._use(ad, USER);   // signing in starts the first sync by itself; sync() below waits for it, then runs one more
+  const r = await A.P.cloud.sync();
+  assert.deepEqual(r, { ok: true, status: 'ok' });
+  assert.ok(!seen.includes('error'), 'the first sync itself went through: ' + seen.join());
+  assert.equal(calls, 2, 'looked again once');
+  assert.ok(srv.docs.has('demo/u1/stats') && srv.docs.has('demo/u1/2026-12'), 'the games are backed up on the first visit');
+  assert.equal(A.P.name, 'Tim');
+});
+
+test('a profile the server keeps refusing never holds up the backup', async () => {
+  const srv = server(), ad = srv.adapter(), A = device();
+  play(A.P, true);
+  ad.profile = async () => { throw denied(); };
+  A.P.cloud._use(ad, USER);
+  assert.equal((await A.P.cloud.sync()).status, 'ok');
+  assert.ok(srv.docs.has('demo/u1/stats'));
+  assert.equal(A.P.cloud._.state().pn, '', 'tried again on the next sync');
+});
+
 test('two devices offline: every game once, same totals and same rating on both', async () => {
   const srv = server(); const A = device(), B = device();
   A.P.cloud._use(srv.adapter(), USER); B.P.cloud._use(srv.adapter(), USER);

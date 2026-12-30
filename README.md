@@ -170,7 +170,7 @@ Profile.cloud.summary()     // [{ game, played, wins, rating, ratingN, last }] f
 **The Hub's "Me" tab** (same origin, no game loaded, no `init` needed):
 
 ```js
-<script src="profile.js?v=2.1.0"></script>
+<script src="profile.js?v=2.1.1"></script>
 const C = Profile.cloud, box = document.querySelector('#me-backup');
 function paint(i = C.info()) {
   box.innerHTML = i.user ? `Backed up · ${i.user.email} <button id="out">Sign out</button>`
@@ -186,6 +186,9 @@ box.addEventListener('click', e => {               // signIn() runs inside the t
 ```
 
 ## 5. Changelog
+- **2.1.1** (2026-12-30): a refused first profile write no longer stops the backup (Safari can send a write twice;
+  the second is refused because `createdAt` can't change): read it again once, then back up the games either way.
+
 - **2.1.0** (2026-12-18): cloud backup under Google sign-in (above), `Profile.cloud`; rating = start + changes
   stored on each rated record (`ed`), the same on every device. Games only swap the files.
 

@@ -7,7 +7,7 @@
 (function (G) {
 'use strict';
 if (G.Profile && G.Profile.version) return;
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const ID_KEY = 'profile:me';              // name + avatar, shared by all games on this site
 const gameKey = g => 'profile:' + g;      // one stats record per game
 const START = 1200, K_NEW = 40, K = 24, NEW_GAMES = 10, FLOOR = 100;
@@ -911,7 +911,7 @@ function runSync(all) {
     cloud.busy++; setStatus('syncing');
     let err = '';
     try {
-      await ensureProfile();
+      try { await ensureProfile(); } catch (e) { if (!refused(e)) throw e; }   // a name that can't be saved never holds up the backup (tried again next sync)
       const s = cloudState();
       let games = [];
       if (all || s.all !== cuser.uid) {
@@ -939,13 +939,19 @@ function cloudSoon() {
   clearTimeout(timer);
   timer = setTimeout(() => { timer = null; runSync(false); }, PUSH_DELAY);
 }
+const refused = e => /permission-denied/.test(String((e && e.code) || ''));
 /** profiles/{uid}: made at the first sign-in (name: the one set here, or the Google first name). */
 async function ensureProfile() {
   const s = cloudState(), want = { name: (me.name || String(cuser.name || '').trim().split(/\s+/)[0] || 'Player').slice(0, 20), avatar: me.avatar };
   if (s.pn === cuser.uid + '|' + want.name + '|' + want.avatar) return;
   spend(1, 1, true);
   if (!s.pn.startsWith(cuser.uid + '|')) {
-    const p = await adapter.profile(cuser.uid, want); spend(1, p.created ? 1 : 0);
+    // Safari can drop the write's connection after the server took it; Firestore then sends it again and the
+    // rules refuse the second one (createdAt is set once). So a refusal means: look again, the doc may be there.
+    let p;
+    try { p = await adapter.profile(cuser.uid, want); }
+    catch (e) { if (!refused(e)) throw e; spend(1, 1); p = await adapter.profile(cuser.uid, want); }
+    spend(1, p.created ? 1 : 0);
     if (!me.name && p.name) { me.name = str(p.name, 20, ''); if (AVATAR_IDS.includes(p.avatar)) me.avatar = p.avatar; saveMe(); emit('me'); }
     if (p.name === me.name && p.avatar === me.avatar) { const s2 = cloudState(); s2.pn = cuser.uid + '|' + me.name + '|' + me.avatar; saveCloud(s2); return; }
   }
