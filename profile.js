@@ -1199,7 +1199,8 @@ function numbersHTML(list) {
   row(cfg.log.scoreName || 'Score', q => q.sc, v => fmt(v, 1));
   row(cfg.log.othersName || 'Best opponent', q => (q.os && q.os.length ? Math[cfg.log.low ? 'min' : 'max'](...q.os) : null), v => fmt(v, 1));
   Object.keys(cfg.log.x || {}).forEach(k => { const d = xdef(k); if (d.words) return; row(d.name, q => (q.x && typeof q.x[k] === 'number' ? q.x[k] : null), v => (d.pct ? Math.round(v * 100) + '%' : fmt(v, d.dp))); });
-  row(cfg.log.roundsName || 'Rounds', q => q.k, v => fmt(v, 1));
+  // in Word Ladder, Same Word and Don't Say It the score IS the rounds (or moves): one row, not the same one twice
+  if (!(cfg.log.roundsName && cfg.log.roundsName === cfg.log.scoreName && ended.some(q => q.sc != null))) row(cfg.log.roundsName || 'Rounds', q => q.k, v => fmt(v, 1));
   row('Time played', q => q.u, durOf);
   return rows.length ? `<h4>Averages</h4><table class="pf-tbl pf-avg"><thead><tr><th></th><th>All</th><th>Wins</th><th>Losses</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '';
 }

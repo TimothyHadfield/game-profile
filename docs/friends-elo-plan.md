@@ -39,6 +39,9 @@ Reviewer read the code and the Firebase SDK source; ran nothing. Line numbers ar
 | 4. Friend rating | Connect Four + Hub | both devices agree; one-sided or conflicting results change nothing; leave = loss; hint hidden; old build or guest unrated |
 | 5. Same wiring | Checkers, then Stratego, Battleship | repeat 3–4; `cost.mjs` before and after |
 
+**BUILT so far**
+- **Slice 1, live 2026-12-30** (kit 2.1.1): `_profile` 8a221a5, Hub 0816c25, Connect Four 9767a8b, Checkers e287bae. The Safari double send itself is still only reasoned; the fix is tested with a stub that commits and then refuses the resend.
+
 **Tim's calls (defaults built, flag in report):** friend rating separate from the computer rating (yes); leaving a rated game = loss, silence counts for nobody (yes); only standard rules rated: 7×6 Connect Four, American checkers (yes; head-to-head counts every variant).
 
 ## What already exists (measured from the code, 2026-12-18)

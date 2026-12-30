@@ -17,7 +17,7 @@ Object.defineProperty(globalThis, 'localStorage', {
     };
   },
 });
-const SRC = fs.readFileSync(new URL('../profile.js', import.meta.url), 'utf8');
+const SRC = fs.readFileSync(process.env.PROFILE_JS || new URL('../profile.js', import.meta.url), 'utf8');
 let clock = new Date(2026, 11, 14, 15, 0);
 const CFG = () => ({ game: 'demo', levels: [{ id: 'easy', name: 'Easy', rating: 1000 }, { id: 'hard', name: 'Hard', rating: 1400 }], toast: false, now: () => clock,
   log: { x: { hand: { name: 'Average hand' }, role: { name: 'Role', words: { l: 'Liberal', f: 'Fascist' } } } } });
@@ -37,6 +37,15 @@ test('a finished game leaves one full record', () => {
   assert.deepEqual({ ...g, i: 0, s: 0, e: 0 }, { i: 0, s: 0, e: 0, r: 'w', u: 720, m: 'computer', l: 'hard', n: 4, f: 2, v: 'to 61', k: 9, sc: 121, os: [98], sd: '77', h: 'undo', x: { hand: 8.33, role: 'l' } });
   assert.equal(g.e - g.s, 720);
   assert.equal(P.openGame(), null);
+});
+
+test('a game whose score is its rounds gets one average row, not two (Word Ladder, Same Word, Don\'t Say It)', () => {
+  const rows = (P, name) => P._.statsHTML().split(`<tr><td>${name}</td>`).length - 1;
+  let P = fresh({ log: { scoreName: 'Moves', low: true, par: false, roundsName: 'Moves', note: '' } });
+  P.begin({ challenge: false }); pass(5); P.recordResult({ mode: 'friends', won: true, score: 7, log: { players: 2, rounds: 7, score: 7 } });
+  assert.equal(rows(P, 'Moves'), 1); assert.equal(rows(P, 'Time played'), 1);
+  P = fresh(); play(P, true);
+  assert.deepEqual([rows(P, 'Score'), rows(P, 'Rounds')], [1, 1], 'other games keep both');
 });
 
 test('challenge game left for a new game: abort and a loss', () => {
