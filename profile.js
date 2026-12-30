@@ -1175,6 +1175,8 @@ function matchOpen(o) {
   matchClose();
   const c = mcur = { id: String(o.id), o, st: 'off', d: null, want: '', sent: false, un: null, timer: null, ready: null };
   if (!MATCH_RE.test(c.id) || !(cuser || cloudState().on)) return;
+  const old = matchBook().m[c.id];
+  if (old && matchResult(old)) { c.d = old; c.st = 'on'; c.want = old.y; return; }   // back on a game both have reported: nothing to ask
   c.st = 'wait';
   const off = () => { if (c.st === 'wait') c.st = 'off'; };
   c.ready = claimMatch(c).then(ok => { if (!ok) off(); }, off).then(() => { if (mcur === c) emit('match'); });

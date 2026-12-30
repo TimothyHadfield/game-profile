@@ -29,7 +29,7 @@ function server(pairs = [['ann', 'ben']]) {
     },
     async look(id) { net(); S.r++; return docs.has(id) ? clone(docs.get(id)) : null; },
     async say(id, uid, r) { net(); S.r++; const d = docs.get(id); if (!d || !d.p[uid] || d.members.length < 2) throw denied(); if (!d.p[uid].say) { d.p[uid].say = r; put(d); if (S.dropAnswer) throw denied(); /* landed, then sent again and refused */ } return clone(d); },
-    watch(id, fn) { const x = { id, fn }; subs.push(x); if (docs.has(id) && !S.mute) setTimeout(() => { S.r++; fn(clone(docs.get(id))); }, 0); return () => subs.splice(subs.indexOf(x), 1); },
+    watch(id, fn) { const x = { id, fn }; subs.push(x); if (docs.has(id) && !S.mute && !S.down) setTimeout(() => { S.r++; fn(clone(docs.get(id))); }, 0); return () => subs.splice(subs.indexOf(x), 1); },
   });
   return S;
 }
@@ -81,6 +81,13 @@ test('a reload on the finished game says nothing twice', async () => {
   await play(a, b, id, 'w', 'l'); const w = S.w;
   const a2 = device(S, 'ann', a.mem); open(a2, id, 0, { early: false }); a2.M.finish(id, 'w'); await tick(20);
   assert.equal(S.w, w); assert.equal(a2.M.state().res, 'w'); assert.equal(a2.M.rating('connect-four').n, 1);
+});
+
+test('a reload on the finished game while offline still shows the result', async () => {
+  const S = server(), a = device(S, 'ann'), b = device(S, 'ben'), id = newId();
+  await play(a, b, id, 'w', 'l'); S.down = true;
+  const a2 = device(S, 'ann', a.mem); open(a2, id, 0, { early: false }); a2.M.finish(id, 'w'); await tick(20);
+  assert.equal(a2.M.line('Ben'), 'You 1–0 Ben · Rating 1220 (+20)'); assert.equal(a2.M.locked(), false);
 });
 
 test('results that disagree, or only one of them, never count', async () => {
