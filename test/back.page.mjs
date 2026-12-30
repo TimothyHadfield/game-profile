@@ -22,7 +22,7 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 let bad = 0;
 const ok = (name, good, info) => { if (!good) bad++; console.log((good ? 'ok   ' : 'FAIL ') + name + (!good ? '  ' + JSON.stringify(info) : '')); };
-setTimeout(() => { console.log('FAIL out of time'); process.exit(3); }, 200000).unref();
+setTimeout(() => { console.log('FAIL out of time'); process.exit(3); }, 280000).unref();
 
 for (const engine of ['webkit', 'chromium']) {
   const b = await pw[engine].launch(), c = await b.newContext({ viewport: { width: 393, height: 659 } }), p = await c.newPage();
@@ -80,9 +80,24 @@ for (const engine of ['webkit', 'chromium']) {
     const ask = o => p.evaluate(o => { window.answer = 'waiting'; Profile.confirmQuit('g', o).then(v => { window.answer = v; }); }, o), says = () => p.evaluate(() => { const d = document.querySelector('.pf-dlg'); return { answer: window.answer, text: d && d.innerText.replace(/\s+/g, ' ') }; });
     await ask({}); s = await says(); ok(`${engine}: a normal game is not asked about unless the game wants it`, s.answer === true && !s.text, s);
     await ask({ always: true }); s = await says(); ok(`${engine}: always: asks, without the line about a loss`, s.answer === 'waiting' && /^Quit this game\? Keep playing Quit$/.test(s.text || ''), s);
-    await p.click('.pf-dlg [data-a="0"]'); s = await says(); ok(`${engine}: Keep playing = no`, s.answer === false && !s.text, s);
-    await ask({ always: true }); await p.click('.pf-dlg [data-a="1"]'); s = await says(); ok(`${engine}: Quit = yes`, s.answer === true, s);
+    await p.click('.pf-dlg [data-a="0"]'); await p.waitForTimeout(150); s = await says(); ok(`${engine}: Keep playing = no`, s.answer === false && !s.text, s);
+    await ask({ always: true }); await p.click('.pf-dlg [data-a="1"]'); await p.waitForTimeout(150); s = await says(); ok(`${engine}: Quit = yes`, s.answer === true, s);
     await p.evaluate(() => { Profile.setChallenge(true); Profile.begin({ key: 'c1', mode: 'computer', level: 'medium', players: 2 }); }); await ask({ always: true }); s = await says(); ok(`${engine}: a challenge game still says it counts as a loss`, /^Quit this challenge game\? It counts as a loss\./.test(s.text || ''), s);
+  });
+  await t('Back on the ask box', async () => {
+    const ask = () => p.evaluate(() => { window.answer = 'waiting'; window.told = 0; Profile.confirmQuit('g', { always: true }).then(v => { window.answer = v; told++; if (v && window.then) window.then(); }); }), box = async () => ({ ...await see(), ...await p.evaluate(() => ({ box: !!document.querySelector('.pf-ask'), answer: window.answer, told: window.told })) });
+    await go(); await ask(); await p.waitForTimeout(120); await back(); s = await box(); ok(`${engine}: Back on the first screen closes the box and means Keep playing`, s.at === '/demo.html' && !s.box && s.answer === false && s.told === 1 && s.pops === 0, s);
+    s = await back(); ok(`${engine}: the next Back leaves`, s.at === '/hub', s);
+    for (const a of ['0', '1']) { await go(); await ask(); await p.waitForTimeout(120); await p.click(`.pf-dlg [data-a="${a}"]`); await p.waitForTimeout(200); s = await box(); ok(`${engine}: answered ${a === '1' ? 'yes' : 'no'}: said once, still in the game`, s.answer === (a === '1') && s.told === 1 && s.at === '/demo.html' && s.pops === 0, s); s = await back(); ok(`${engine}: then one Back leaves (no dead press)`, s.at === '/hub', s); }
+    await go(); await ask(); await p.click('.pf-dlg [data-a="0"]'); await p.waitForTimeout(200); s = await back(); ok(`${engine}: answered at once: one Back leaves too`, s.at === '/hub', s);
+    // over a sheet that is itself a layer
+    await go(); await p.evaluate(() => { let d; sheets++; d = Profile.backStep(() => { sheets--; d(); }); }); await p.waitForTimeout(100); await ask(); await p.waitForTimeout(120); await back(); s = await box(); ok(`${engine}: over a sheet, Back closes only the box`, !s.box && s.answer === false && s.sheets === 1 && s.at === '/demo.html', s);
+    s = await back(); ok(`${engine}: then the sheet`, s.sheets === 0 && s.at === '/demo.html', s); s = await back(); ok(`${engine}: then leaves`, s.at === '/hub', s);
+    // a menu that closes as the box opens
+    await go(); await p.evaluate(() => { sheets++; window.d = Profile.backStep(() => { sheets--; d(); }); }); await p.waitForTimeout(100); await p.evaluate(() => { sheets--; d(); }); await ask(); await p.waitForTimeout(150); await back(); s = await box(); ok(`${engine}: a menu swapped for the box is one step`, !s.box && s.answer === false && s.at === '/demo.html', s); s = await back(); ok(`${engine}: and then leaves`, s.at === '/hub', s);
+    // yes, and the game then changes its own history
+    await go(); await p.evaluate(() => { history.pushState({ screen: 'game' }, '', '#game'); window.then = () => history.back(); }); await ask(); await p.waitForTimeout(120); await p.click('.pf-dlg [data-a="1"]'); await p.waitForTimeout(400); s = await box(); ok(`${engine}: yes, then the game's own history.back() leaves its own screen`, s.at === '/demo.html' && s.answer === true && s.pops === 1, s); s = await back(); ok(`${engine}: and Back leaves`, s.at === '/hub', s);
+    await go(); await p.evaluate(() => { window.then = () => history.pushState({ screen: 'home' }, '', '#home'); }); await ask(); await p.waitForTimeout(120); await p.click('.pf-dlg [data-a="1"]'); await p.waitForTimeout(400); s = await box(); ok(`${engine}: yes, then a new screen of the game`, s.at === '/demo.html#home', s); s = await back(); ok(`${engine}: Back from it is one step`, s.at === '/demo.html', s); s = await back(); ok(`${engine}: and then leaves`, s.at === '/hub', s);
   });
   ok(`${engine}: no page errors`, !errs.length, errs);
   await b.close();
