@@ -170,7 +170,7 @@ Profile.cloud.summary()     // [{ game, played, wins, rating, ratingN, last }] f
 **The Hub's "Me" tab** (same origin, no game loaded, no `init` needed):
 
 ```js
-<script src="profile.js?v=2.1.1"></script>
+<script src="profile.js?v=2.2.0"></script>
 const C = Profile.cloud, box = document.querySelector('#me-backup');
 function paint(i = C.info()) {
   box.innerHTML = i.user ? `Backed up · ${i.user.email} <button id="out">Sign out</button>`
@@ -185,7 +185,28 @@ box.addEventListener('click', e => {               // signIn() runs inside the t
 });
 ```
 
+### Games between friends (2.2): `Profile.match`
+An online game between two signed-in, accepted friends is also written to `matches/{matchId}` (rules: `_online`
+block 12), each player with their own Google login. Both claim it as the game starts; at the end each adds their own
+result, once. It counts only when both say the same. A guest, a stranger or an old build never claims: not counted.
+Records and the friend rating are worked out from those docs (cache `pfmatches`), never from the game log.
+
+```js
+// on every online change, while both seats are people (only the first call per room does anything):
+Profile.match.open({ id: snap.matchId, seat: snap.mySeat, v: 'rule set', std: true, early: moves < 5 })
+Profile.match.finish(snap.matchId, 'w' | 'l' | 'd')   // on every finished snapshot; also after a reload
+Profile.match.line(name)     // end screen: "You 2–1 Sam" / "Waiting for Sam" / '' (plain text)
+Profile.match.state()        // null | { id, st: wait | on | off, std, opp, said, theirs, res, change, rating, n, rec }
+Profile.match.vs(uid, game)  // { w, l, d, games }          Profile.match.rating(game) // { rating | null, n, w, l, d }
+Profile.onChange(what => { if (what === 'match') repaint(); })
+```
+`std: false` = head-to-head only. `early: false` = may join a match, never start one. A result that can't be sent
+waits in the browser (`pfmatches.q`). Cost per player: ~2 writes, ~6 reads. The Hub's `syncAll()` reads what changed.
+
 ## 5. Changelog
+- **2.2.0** (2026-12-30): `Profile.match`, head-to-head records between friends (above). Games that only swap the file
+  behave as before.
+- My stats: one average row, not two equal ones, when a game's score is its number of rounds.
 - **2.1.1** (2026-12-30): a refused first profile write no longer stops the backup (Safari can send a write twice;
   the second is refused because `createdAt` can't change): read it again once, then back up the games either way.
 

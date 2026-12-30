@@ -7,7 +7,7 @@
 (function (G) {
 'use strict';
 if (G.Profile && G.Profile.version) return;
-const VERSION = '2.1.1';
+const VERSION = '2.2.0';
 const ID_KEY = 'profile:me';              // name + avatar, shared by all games on this site
 const gameKey = g => 'profile:' + g;      // one stats record per game
 const START = 1200, K_NEW = 40, K = 24, NEW_GAMES = 10, FLOOR = 100;
@@ -923,6 +923,7 @@ function runSync(all) {
       games = [...new Set(games.concat(Object.keys(cloudState().q)))];
       for (const g of games) await syncGame(g);
       const s3 = cloudState(); s3.all = cuser.uid; saveCloud(s3);
+      if (matchDb()) { if (all) await syncMatches(); else await flushSays(); }   // games between friends: the Hub reads them all, a game page only sends what's left
     } catch (e) {
       err = e.code === 'budget' ? 'paused' : (/unavailable|network|offline/i.test(String(e.code || e.message)) ? 'offline' : 'error');
       if (err === 'error') cloud.error = String(e.message || e).slice(0, 200);
@@ -1039,6 +1040,203 @@ function cloudHTML() {
   const wait = !i.ready;
   return `<div class="pf-cloud"><span><b>Back up my games</b><small>${i.status === 'offline' ? 'Needs the internet' : 'Google account, every game'}</small></span><button type="button" class="pf-btn pri" data-pf="cloud-in" ${wait ? 'disabled' : ''}>${wait ? 'Loading…' : 'Sign in'}</button></div>`;
 }
+
+// ---------- games between two friends (2.2) ----------
+// Tim 2026-12-18: "I think maybe also making elos to certain games could be cool". Plan: docs/friends-elo-plan.md, phase 4.
+// An online game between two signed-in friends is also written to matches/{game_code_roomCreatedAt}, under each
+// player's own Google login (the room's seats stay anonymous). Both claim it as the game starts; at the end each adds
+// their own result once, and it counts only when both say the same thing. From those docs come the head-to-head
+// record and the friend rating (apart from the rating against the computer levels), so every device works out the
+// same numbers. A guest, a stranger or an old build of the page never claims, so such a game simply doesn't count.
+//   matches/{id} { game, code, v (rule set), std (rated), members: [uid, uid], p: { uid: { seat, r, n, say } }, createdAt, updatedAt }
+//   pfmatches (this browser's copy) { uid, t: last change seen, fr: 1 = has a friend, m: { id: … }, q: { id: result still to send } }
+const MATCH_KEY = 'pfmatches', MATCH_RE = /^[a-z0-9-]{1,32}_[A-Z0-9]{2,8}_\d{13}$/, CLAIM_MS = 62000, MAX_MATCHES = 3000, MATCH_PAGE = 200;
+const SAY = ['w', 'l', 'd'];
+let mstore = null, mcur = null;
+function matchBook() {
+  const o = read(MATCH_KEY), uid = cloudState().uid, b = { uid, t: null, fr: 0, m: {}, q: {} };
+  if (!isObj(o) || !uid || o.uid !== uid) return b;
+  if (isTs(o.t)) b.t = o.t;
+  b.fr = o.fr ? 1 : 0;
+  if (isObj(o.m)) Object.keys(o.m).forEach(id => { const c = o.m[id]; if (MATCH_RE.test(id) && isObj(c) && typeof c.o === 'string') b.m[id] = c; });
+  if (isObj(o.q)) Object.keys(o.q).forEach(id => { if (MATCH_RE.test(id) && SAY.includes(o.q[id])) b.q[id] = o.q[id]; });
+  return b;
+}
+function saveBook(b) {
+  const ids = Object.keys(b.m);
+  if (ids.length > MAX_MATCHES) ids.sort((x, y) => num(b.m[x].c, 0) - num(b.m[y].c, 0)).slice(0, ids.length - MAX_MATCHES).forEach(id => { delete b.m[id]; });
+  write(MATCH_KEY, b);
+}
+/** One match doc, seen from uid: { g, v, s: rated, o: the other one, r, n, y: my result, or, on, oy: theirs, c: when }. */
+function matchRow(d, uid) {
+  if (!d || !Array.isArray(d.members) || d.members.length !== 2 || !d.members.includes(uid)) return null;
+  const o = d.members[0] === uid ? d.members[1] : d.members[0], a = (d.p || {})[uid] || {}, z = (d.p || {})[o] || {};
+  return { g: str(d.game, 32, ''), v: str(d.v, 60, ''), s: d.std ? 1 : 0, o, c: num(d.made, 0),
+    r: num(a.r, START), n: cnt(a.n), y: SAY.includes(a.say) ? a.say : '', or: num(z.r, START), on: cnt(z.n), oy: SAY.includes(z.say) ? z.say : '' };
+}
+/** What it counts as for me: w, l or d when both say the same; 'x' when they don't (never counts); '' while one hasn't said. */
+function matchResult(c) { return !c.y || !c.oy ? '' : c.y + c.oy === 'wl' || c.y + c.oy === 'lw' || c.y + c.oy === 'dd' ? c.y : 'x'; }
+/** My rating change from one rated match: from the two ratings written down at its start. */
+function matchChange(c) {
+  const x = matchResult(c); if (!c.s || !SAY.includes(x)) return 0;
+  return Math.round((c.n < NEW_GAMES ? K_NEW : K) * ((x === 'w' ? 1 : x === 'd' ? 0.5 : 0) - expected(c.r, c.or)));
+}
+/** My friend rating in game g: start + the change of every rated match that counts. */
+function matchRating(g, b) {
+  g = cloudId(g || cfg.game); b = b || matchBook(); let r = START, n = 0, w = 0, l = 0, d = 0;
+  Object.keys(b.m).forEach(id => { const c = b.m[id], x = matchResult(c); if (c.g !== g || !c.s || !SAY.includes(x)) return; r += matchChange(c); n++; if (x === 'w') w++; else if (x === 'l') l++; else d++; });
+  return { rating: n ? Math.max(FLOOR, r) : null, n, w, l, d };
+}
+/** My record against one friend (in game g, or in all). */
+function matchVs(o, g) {
+  const b = matchBook(), t = { w: 0, l: 0, d: 0, games: {} }; g = g ? cloudId(g) : '';
+  Object.keys(b.m).forEach(id => {
+    const c = b.m[id], x = matchResult(c); if (c.o !== o || (g && c.g !== g) || !SAY.includes(x)) return;
+    t[x]++; const q = t.games[c.g] || (t.games[c.g] = { w: 0, l: 0, d: 0 }); q[x]++;
+  });
+  return t;
+}
+function sdkMatches({ F, db }) {
+  const ref = id => F.doc(db, 'matches', id), P = uid => new F.FieldPath('p', uid);
+  const plain = s => { const v = s.data(); return { id: s.id, game: v.game, v: v.v, std: v.std, members: v.members, p: v.p, made: v.createdAt ? v.createdAt.toMillis() : 0, t: v.updatedAt ? [v.updatedAt.seconds, v.updatedAt.nanoseconds] : null }; };
+  return {
+    /** [accepted friendships, docs read] */
+    async friends(uid) { const s = await F.getDocs(F.query(F.collection(db, 'friendships'), F.where('members', 'array-contains', uid))); return [s.docs.filter(d => d.data().status === 'accepted').length, s.size]; },
+    async list(uid, since) {
+      const t = since || [0, 0];
+      const s = await F.getDocs(F.query(F.collection(db, 'matches'), F.where('members', 'array-contains', uid), F.where('updatedAt', '>', new F.Timestamp(t[0], t[1])), F.orderBy('updatedAt'), F.limit(MATCH_PAGE)));
+      return s.docs.filter(d => !d.metadata.hasPendingWrites).map(plain);
+    },
+    /** Make it, or join the one my friend made. True when I'm in it. */
+    claim: (id, uid, m) => F.runTransaction(db, async tx => {
+      const s = await tx.get(ref(id)), now = F.serverTimestamp();
+      if (!s.exists()) {
+        if (!m.early) return false;
+        tx.set(ref(id), { game: m.game, code: m.code, v: m.v, std: m.std, members: [uid], p: { [uid]: m.me }, createdAt: now, updatedAt: now });
+        return true;
+      }
+      const has = s.data().members;
+      if (has.includes(uid)) return true;
+      if (has.length !== 1) return false;
+      tx.update(ref(id), 'members', [has[0], uid], P(uid), m.me, 'updatedAt', now);
+      return true;
+    }),
+    async get(id) { const s = await F.getDoc(ref(id)); return s.exists() ? plain(s) : null; },
+    say: (id, uid, r) => F.updateDoc(ref(id), new F.FieldPath('p', uid, 'say'), r, 'updatedAt', F.serverTimestamp()),
+    watch: (id, fn, bad) => F.onSnapshot(ref(id), s => { if (s.exists() && !s.metadata.hasPendingWrites) fn(plain(s)); }, bad),
+  };
+}
+const matchDb = () => mstore || (fb ? (mstore = sdkMatches(fb)) : null);
+/** Every match that changed since the last look goes into this browser's copy. */
+async function pullMatches() {
+  for (let k = 0; k < 20 && cuser; k++) {
+    const uid = cuser.uid; spend(1, 0, true);
+    const docs = await matchDb().list(uid, matchBook().t);
+    spend(Math.max(1, docs.length), 0);
+    if (!cuser || cuser.uid !== uid || !docs.length) return;
+    const b = matchBook();
+    docs.forEach(d => { const c = matchRow(d, uid); if (c) b.m[d.id] = c; if (tsAfter(d.t, b.t)) b.t = d.t; });
+    saveBook(b); emit('match');
+    if (docs.length < MATCH_PAGE) return;
+  }
+}
+/** Send my result. It waits in this browser until the server has it, so an offline moment or a closed page loses nothing. */
+async function sendSay(id, r) {
+  const uid = cuser.uid; spend(0, 1);
+  try { await matchDb().say(id, uid, r); }
+  catch (e) {
+    // refused: this very write may already have landed (Safari can send one twice; a result is set only once), so look.
+    if (!refused(e)) throw e;
+    spend(1, 0); const d = await matchDb().get(id), was = d && d.p && d.p[uid] && d.p[uid].say;
+    r = SAY.includes(was) ? was : '';
+  }
+  const b = matchBook(); delete b.q[id]; if (b.m[id] && r) b.m[id].y = r; saveBook(b);
+}
+async function flushSays() { for (const id of Object.keys(matchBook().q)) if (cuser) await sendSay(id, matchBook().q[id]); }
+const syncMatches = async () => { if (!cuser || !matchDb()) return; await flushSays(); await pullMatches(); };
+
+/** An online game between two people is on the table (call it on every change; only the first call for a room does
+ *  anything). o = { id: matchId, seat, v: rule set, std: counts for the rating, early: the game has only just begun }.
+ *  onChange('match') then tells when match.state() changed. */
+function matchOpen(o) {
+  if (mcur && mcur.id === o.id) return;
+  matchClose();
+  const c = mcur = { id: String(o.id), o, st: 'off', d: null, want: '', sent: false, un: null, timer: null, ready: null };
+  if (!MATCH_RE.test(c.id) || !(cuser || cloudState().on)) return;
+  c.st = 'wait';
+  const off = () => { if (c.st === 'wait') c.st = 'off'; };
+  c.ready = claimMatch(c).then(ok => { if (!ok) off(); }, off).then(() => { if (mcur === c) emit('match'); });
+}
+async function claimMatch(c) {
+  if (!cuser) await cloudLoad();
+  if (!cuser || !matchDb()) return false;
+  const uid = cuser.uid, [game, code] = c.id.split('_');
+  if (!matchBook().m[c.id]) {
+    if (!matchBook().fr) {   // no friends = nothing to claim
+      const [n, reads] = await matchDb().friends(uid); spend(Math.max(1, reads), 0);
+      if (!n) return false;
+      const b = matchBook(); b.fr = 1; saveBook(b);
+    }
+    await syncMatches();     // my rating before this game, from every device
+    if (mcur !== c) return false;
+    const e = matchRating(game), m = { game, code, v: str(c.o.v, 60, ''), std: !!c.o.std, early: c.o.early !== false, me: { seat: c.o.seat ? 1 : 0, r: Math.min(4000, e.rating == null ? START : e.rating), n: e.n } };
+    const go = () => { spend(2, 1); return matchDb().claim(c.id, uid, m); };
+    let ok;
+    // refused: we both made it at the same moment (then look again and join), or we aren't friends (refused again)
+    try { ok = await go(); } catch (x) { if (!refused(x)) throw x; ok = await go(); }
+    if (!ok || mcur !== c) return false;
+  }
+  c.timer = setTimeout(() => { if (mcur === c && c.st === 'wait') { matchStop(c); c.st = 'off'; emit('match'); } }, CLAIM_MS);   // the other one never came
+  c.un = matchDb().watch(c.id, d => matchSeen(c, d), () => {});
+  return true;
+}
+function matchStop(c) { if (c.un) { const u = c.un; c.un = null; try { u(); } catch (e) { /* ignore */ } } clearTimeout(c.timer); }
+function matchClose() { if (mcur) matchStop(mcur); mcur = null; }
+function matchSeen(c, d) {
+  if (mcur !== c || !cuser) return;
+  try { spend(1, 0); } catch (e) { /* the day's budget: this game still ends properly */ }
+  const row = matchRow(d, cuser.uid); if (!row) return;
+  c.d = row; c.st = 'on'; clearTimeout(c.timer);
+  const b = matchBook(); b.m[c.id] = row; saveBook(b);
+  if (!row.y && row.oy === 'l' && !c.want) c.want = 'w';   // they lost or left: agreed
+  matchSend(c);
+  if (row.y && row.oy) matchStop(c);
+  emit('match');
+}
+function matchSend(c) {
+  if (!c.want || c.sent || c.st !== 'on' || !c.d || c.d.y) return Promise.resolve();
+  c.sent = true;
+  const b = matchBook(); b.q[c.id] = c.want; saveBook(b);
+  return sendSay(c.id, c.want).catch(() => {});   // still queued: sent on the next visit
+}
+/** The game on the table ended: my result (w, l, d). Safe to call again, also after a reload. */
+function matchFinish(id, r) {
+  const c = mcur; if (!c || c.id !== id || c.want || !SAY.includes(r)) return;
+  c.want = r; if (c.st === 'on') matchSend(c); emit('match');
+}
+/** null (no match), or where it stands: { id, st: wait | on | off, std, opp, said, theirs, res, change, rating, n, rec }. */
+function matchState() {
+  const c = mcur; if (!c) return null;
+  const s = { id: c.id, st: c.st, std: !!c.o.std, opp: '', said: '', theirs: '', res: '', change: 0, rec: null };
+  if (c.d) {
+    const row = matchBook().m[c.id] || c.d, e = matchRating(c.id.split('_')[0]);
+    s.std = !!row.s; s.opp = row.o; s.said = row.y || c.want; s.theirs = row.oy; s.res = matchResult(row); s.change = matchChange(row); s.rating = e.rating; s.n = e.n; s.rec = matchVs(row.o, row.g);
+  }
+  return s;
+}
+/** The line for the end screen, as plain text (escape it): "You 2–1 Sam", "Waiting for Sam", or '' when it wasn't a match. */
+function matchLine(name) {
+  const s = matchState(); if (!s || s.st !== 'on' || !s.said) return '';
+  if (!s.res) return 'Waiting for ' + name;
+  if (s.res === 'x') return 'Results differ: not counted';
+  return `You ${s.rec.w}–${s.rec.l} ${name}` + (s.rec.d ? `, ${s.rec.d} ${s.rec.d === 1 ? 'draw' : 'draws'}` : '');
+}
+const matchApi = {
+  line: matchLine, open: matchOpen, finish: matchFinish, close: matchClose, state: matchState, vs: matchVs, rating: g => matchRating(g),
+  sync: () => syncMatches().then(() => true, () => false),
+  /** Tests: a stand-in for Firestore ({ friends, list, claim, get, say, watch }). */
+  _use(s) { mstore = s; }, _: { matchRow, matchResult, matchChange, matchBook, CLAIM_MS },
+};
 
 // ---------- read-only snapshot ----------
 function snapshot() {
@@ -1427,7 +1625,7 @@ function reset() { st = blankStats(); saveStats(); write(logKey(cfg.game), blank
 
 const Profile = {
   version: VERSION, init, recordResult, openPanel, closePanel, onChange, setName, setAvatar, avatarSVG, reset,
-  export: exportJSON, exportAll, import: importJSON, daily, cloud: cloudApi,
+  export: exportJSON, exportAll, import: importJSON, daily, cloud: cloudApi, match: matchApi,
   // game log + challenge games
   begin, settle, abandon, cancel, used, isChallenge, challengeOn, setChallenge, challengeHTML, markHTML, confirmQuit, refreshChallenge,
   log: () => readLog(cfg.game).g.slice(), openGame: slot => readOpen()[slot || 'g'] || null, allGames,
