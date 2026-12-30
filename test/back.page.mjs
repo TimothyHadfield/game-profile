@@ -1,0 +1,82 @@
+// The phone's Back and My stats, in WebKit and Chrome on demo.html: node test/back.page.mjs
+// (Playwright from ~/.claude/tools; ROOT=<folder> tests another copy of the kit)
+import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+
+const ROOT = process.env.ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
+const pw = createRequire(join(homedir(), '.claude/tools/package.json'))('playwright');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const server = createServer(async (q, r) => {
+  const p = decodeURIComponent(q.url.split('?')[0]);
+  if (p === '/hub') { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('<a id="go" href="/demo.html">demo</a> <a id="stats" href="/demo.html?stats">stats</a>'); return; }
+  try { const d = await readFile(join(ROOT, p)); r.writeHead(200, { 'Content-Type': TYPES[extname(p)] || 'text/plain' }); r.end(d); } catch (e) { r.writeHead(404); r.end(); }
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+let bad = 0;
+const ok = (name, good, info) => { if (!good) bad++; console.log((good ? 'ok   ' : 'FAIL ') + name + (!good ? '  ' + JSON.stringify(info) : '')); };
+setTimeout(() => { console.log('FAIL out of time'); process.exit(3); }, 200000).unref();
+
+for (const engine of ['webkit', 'chromium']) {
+  const b = await pw[engine].launch(), c = await b.newContext({ viewport: { width: 393, height: 659 } }), p = await c.newPage();
+  p.setDefaultTimeout(6000);
+  const errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
+  const see = () => p.evaluate(() => ({ at: location.pathname + location.hash, open: !!document.querySelector('.pf-panel'), sheets: window.sheets, pops: window.pops, len: history.length }));
+  const go = async (link = '#go') => { await p.goto(BASE + '/hub'); await p.click(link); await p.waitForFunction(() => window.Profile); await p.evaluate(() => { window.pops = 0; window.sheets = 0; addEventListener('popstate', () => pops++); }); await p.waitForTimeout(120); };
+  const open = async () => { await p.click('#me'); await p.waitForTimeout(120); };
+  const close = async () => { await p.click('.pf-x'); await p.waitForTimeout(150); };
+  const back = async () => { await p.goBack({ timeout: 3000, waitUntil: 'commit' }).catch(() => {}); await p.waitForTimeout(250); return see(); };
+  const t = async (name, f) => { try { await f(); } catch (e) { ok(`${engine}: ${name}`, false, e.message.split('\n')[0]); } };
+  let s;
+  await t('Back', async () => {
+    await go(); await open(); s = await back(); ok(`${engine}: Back closes My stats and stays in the game`, s.at === '/demo.html' && !s.open, s);
+    ok(`${engine}: the game never hears about that Back`, s.pops === 0, s);
+    s = await back(); ok(`${engine}: the next Back leaves as usual`, s.at === '/hub', s);
+  });
+  await t('X', async () => {
+    await go(); await open(); await close(); s = await see(); ok(`${engine}: X closes it`, !s.open && s.at === '/demo.html' && s.pops === 0, s);
+    s = await back(); ok(`${engine}: after X, one Back leaves (no dead tap)`, s.at === '/hub', s);
+    await go(); for (let i = 0; i < 3; i++) { await open(); await close(); } await open(); await p.keyboard.press('Escape'); await p.waitForTimeout(150); s = await back(); ok(`${engine}: after four openings too`, s.at === '/hub', s);
+  });
+  await t('reload', async () => {
+    await go(); await open(); await p.reload(); await p.waitForTimeout(400); s = await back(); ok(`${engine}: reloaded with it open: one Back leaves`, s.at === '/hub', s);
+    await go(); await open(); await back(); await p.goForward().catch(() => {}); await p.waitForTimeout(300); s = await see(); ok(`${engine}: Forward opens nothing`, s.at === '/demo.html' && !s.open, s);
+    s = await back(); ok(`${engine}: and Back still leaves`, s.at === '/hub', s);
+  });
+  await t('?stats', async () => {
+    await go('#stats'); s = await see(); ok(`${engine}: the Hub's ?stats link opens it`, s.open, s);
+    s = await back(); ok(`${engine}: Back from there goes straight to the Hub`, s.at === '/hub', s);
+  });
+  await t('own entry', async () => {
+    await go(); await p.evaluate(() => { Profile.onChange(w => { if (w === 'open') setTimeout(() => { history.pushState({ depth: 1 }, ''); window.own = 1; }, 0); }); addEventListener('popstate', () => { if (Profile.isOpen()) Profile.closePanel(); }); });
+    const n = (await see()).len; await open(); s = await see(); ok(`${engine}: a game that adds its own entry gets no second one`, s.len === n + 1, { n, s });
+    s = await back(); ok(`${engine}: and its own handler still closes it`, s.at === '/demo.html' && !s.open && s.pops === 1, s);
+    s = await back(); ok(`${engine}: then Back leaves`, s.at === '/hub', s);
+  });
+  await t('sheets', async () => {
+    const sheet = () => p.evaluate(() => { window.openS = () => { let done; const close = () => { if (!done) return; sheets--; const d = done; done = null; d(); }; sheets++; done = Profile.backStep(close); return close; }; window.shut = openS(); });
+    await go(); await sheet(); await p.waitForTimeout(100); await open(); s = await back(); ok(`${engine}: Back closes My stats over a sheet, the sheet stays`, !s.open && s.sheets === 1, s);
+    s = await back(); ok(`${engine}: then the sheet`, s.sheets === 0 && s.at === '/demo.html', s); s = await back(); ok(`${engine}: then leaves`, s.at === '/hub', s);
+    await go(); await sheet(); await p.waitForTimeout(100); await p.evaluate(() => { shut(); shut = openS(); }); await p.waitForTimeout(150); s = await back(); ok(`${engine}: a sheet swapped for another is still one step`, s.sheets === 0 && s.at === '/demo.html', s); s = await back(); ok(`${engine}: with nothing left over`, s.at === '/hub', s);
+    await go(); await sheet(); await p.waitForTimeout(100); await p.evaluate(() => { shut(); history.pushState({ tab: 'x' }, '', '#x'); }); await p.waitForTimeout(150); s = await see(); ok(`${engine}: a sheet that closes into another tab stays in that tab`, s.at === '/demo.html#x', s);
+    s = await back(); ok(`${engine}: Back from that tab is one step and the game hears it`, s.at === '/demo.html' && s.pops >= 1, s); s = await back(); ok(`${engine}: then leaves`, s.at === '/hub', s);
+  });
+  await t('ask', async () => {
+    await go();
+    const ask = o => p.evaluate(o => { window.answer = 'waiting'; Profile.confirmQuit('g', o).then(v => { window.answer = v; }); }, o), says = () => p.evaluate(() => { const d = document.querySelector('.pf-dlg'); return { answer: window.answer, text: d && d.innerText.replace(/\s+/g, ' ') }; });
+    await ask({}); s = await says(); ok(`${engine}: a normal game is not asked about unless the game wants it`, s.answer === true && !s.text, s);
+    await ask({ always: true }); s = await says(); ok(`${engine}: always: asks, without the line about a loss`, s.answer === 'waiting' && /^Quit this game\? Keep playing Quit$/.test(s.text || ''), s);
+    await p.click('.pf-dlg [data-a="0"]'); s = await says(); ok(`${engine}: Keep playing = no`, s.answer === false && !s.text, s);
+    await ask({ always: true }); await p.click('.pf-dlg [data-a="1"]'); s = await says(); ok(`${engine}: Quit = yes`, s.answer === true, s);
+    await p.evaluate(() => { Profile.setChallenge(true); Profile.begin({ key: 'c1', mode: 'computer', level: 'medium', players: 2 }); }); await ask({ always: true }); s = await says(); ok(`${engine}: a challenge game still says it counts as a loss`, /^Quit this challenge game\? It counts as a loss\./.test(s.text || ''), s);
+  });
+  ok(`${engine}: no page errors`, !errs.length, errs);
+  await b.close();
+}
+server.closeAllConnections(); server.close();
+console.log(bad ? `FAILED ${bad}` : 'PASS'); process.exit(bad ? 1 : 0);

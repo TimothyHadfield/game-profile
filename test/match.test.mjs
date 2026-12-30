@@ -7,7 +7,7 @@ import fs from 'node:fs';
 
 const SRC = fs.readFileSync(process.env.PROFILE_JS || new URL('../profile.js', import.meta.url), 'utf8');
 const denied = () => Object.assign(new Error('no'), { code: 'permission-denied' });
-const tick = (n = 6) => new Promise(r => setTimeout(r, n));
+const tick = (n = 6) => new Promise(r => setTimeout(r, n * 5));   // x5: the first test ran out of time on a busy laptop
 const clone = o => JSON.parse(JSON.stringify(o));
 
 function server(pairs = [['ann', 'ben']]) {

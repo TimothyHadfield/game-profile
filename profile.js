@@ -7,7 +7,7 @@
 (function (G) {
 'use strict';
 if (G.Profile && G.Profile.version) return;
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const ID_KEY = 'profile:me';              // name + avatar, shared by all games on this site
 const gameKey = g => 'profile:' + g;      // one stats record per game
 const START = 1200, K_NEW = 40, K = 24, NEW_GAMES = 10, FLOOR = 100;
@@ -462,15 +462,16 @@ function refreshChallenge() {
   G.document.querySelectorAll('[data-pf-chal]').forEach(n => { if (n.checked !== on) n.checked = on; });
   G.document.querySelectorAll('[data-pf-mark]').forEach(n => { const h = markHTML(n.dataset.pfMark || 'g'); if (n.innerHTML !== h) n.innerHTML = h; n.hidden = !h; });
 }
-/** Before leaving or replacing a game: resolves true at once unless it is a challenge game still going. */
+/** Before leaving or replacing a game: resolves true at once unless it is a challenge game still going
+ *  (always: true = ask for a normal game too, without the line about a loss). */
 function confirmQuit(slot, o) {
-  const q = readOpen()[slot || 'g'];
-  if (!q || !q.c || !hasDoc()) return Promise.resolve(true);
   o = o || {};
+  const q = readOpen()[slot || 'g'], ch = !!(q && q.c);
+  if (!hasDoc() || !(ch || o.always)) return Promise.resolve(true);
   return new Promise(done => {
     const d = G.document, box = d.createElement('div');
     box.className = 'pf-ov pf-ask';
-    box.innerHTML = `<div class="pf-dlg" role="alertdialog" aria-modal="true" aria-label="Challenge game"><b>${esc(o.title || 'Quit this challenge game?')}</b><p>It counts as a loss.</p><div><button type="button" class="pf-btn" data-a="0">Keep playing</button><button type="button" class="pf-btn bad" data-a="1">${esc(o.ok || 'Quit')}</button></div></div>`;
+    box.innerHTML = `<div class="pf-dlg" role="alertdialog" aria-modal="true" aria-label="${ch ? 'Challenge game' : 'Quit'}"><b>${esc(o.title || (ch ? 'Quit this challenge game?' : 'Quit this game?'))}</b>${ch ? '<p>It counts as a loss.</p>' : '<p></p>'}<div><button type="button" class="pf-btn" data-a="0">Keep playing</button><button type="button" class="pf-btn bad" data-a="1">${esc(o.ok || 'Quit')}</button></div></div>`;
     const end = v => { box.remove(); d.removeEventListener('keydown', key, true); done(v); };
     const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(false); } };
     box.addEventListener('click', e => { e.stopPropagation(); if (e.target === box) end(false); const b = e.target.closest && e.target.closest('[data-a]'); if (b) end(b.dataset.a === '1'); });
@@ -482,6 +483,7 @@ function confirmQuit(slot, o) {
 let wired = false;
 function logInit() {
   if (!hasDoc()) return;
+  wireBack();
   refreshChallenge();
   if (!wired) {
     wired = true;
@@ -494,7 +496,7 @@ function logInit() {
   // the Hub links here with ?stats
   try {
     const u = new URL(G.location.href);
-    if (u.searchParams.has('stats')) { u.searchParams.delete('stats'); G.history.replaceState(G.history.state, '', u.href); setTimeout(() => openPanel({ tab: 'stats' }), 0); }
+    if (u.searchParams.has('stats')) { u.searchParams.delete('stats'); G.history.replaceState(G.history.state, '', u.href); setTimeout(() => openPanel({ tab: 'stats', link: true }), 0); }
   } catch (e) { /* no URL here */ }
 }
 
@@ -1555,6 +1557,50 @@ function onChangeEv(e) {
 }
 const matchTouch = () => { try { return G.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } };
 function onKey(e) { if (e.key === 'Escape' && ov) closePanel(); }
+
+// ---------- the phone's Back closes what is open instead of leaving the site (2.3) ----------
+// Each open layer (My stats, or a game's own sheet through Profile.backStep) gets one history entry: the page's own
+// state plus pfBack = how many layers are open there. Back closes the top layer; closing it any other way steps its
+// entry back. A game that adds its own entry for the same layer is left alone (seen by its state having changed).
+const layers = [];
+let stepping = false, pass = false, backWired = false;
+const depthNow = () => { try { const s = G.history.state; return s && s.pfBack > 0 ? s.pfBack : 0; } catch (e) { return 0; } };
+const placeNow = () => { try { return JSON.stringify(G.history.state) + G.location.href; } catch (e) { return ''; } };
+const wanted = () => layers.filter(l => !l.own).length;
+function goBack(n) { stepping = true; try { G.history.go(-n); } catch (e) { stepping = false; } }
+function syncBack() {
+  if (stepping || !hasDoc() || !G.history || !G.history.pushState) return;
+  for (const l of layers) if (!l.seen) { l.seen = true; if (l.at && l.at !== placeNow()) l.own = true; }
+  const d = depthNow(), w = wanted();
+  try {
+    if (d < w) for (let i = d + 1; i <= w; i++) G.history.pushState(Object.assign({}, G.history.state, { pfBack: i }), '', G.location.href);
+    else if (d > w) goBack(d - w);
+  } catch (e) { /* no history here: Back works as it always did */ }
+}
+function onPop(e) {
+  const mine = () => { if (e.stopImmediatePropagation) e.stopImmediatePropagation(); };
+  if (stepping) { stepping = false; if (!pass) mine(); pass = false; later(syncBack); return; }
+  const d = depthNow(), w = wanted();
+  if (d > w) { mine(); pass = true; goBack(d - w); return; }   // an entry whose layer is already closed: step over it
+  if (d === w) return;                                         // the game's own entry
+  mine();
+  while (wanted() > d) { let i = layers.length - 1; while (layers[i].own) i--; const l = layers.splice(i, 1)[0]; try { l.close(); } catch (err) { /* game's problem */ } }
+}
+const later = f => { if (G.setTimeout) G.setTimeout(f, 30); };
+function wireBack() {
+  if (backWired || !G.addEventListener || !G.document) return;
+  backWired = true;
+  G.addEventListener('popstate', onPop, true);
+  if (depthNow()) later(syncBack);   // reloaded with a layer open
+}
+/** A game's sheet just opened: Back now calls close(). Returns done(): call it whenever the sheet closes. */
+function backStep(close) {
+  wireBack();
+  const l = { close, own: false, seen: false, at: stepping ? '' : placeNow() };
+  layers.push(l); later(syncBack);
+  return () => { const i = layers.indexOf(l); if (i >= 0) { layers.splice(i, 1); later(syncBack); } };
+}
+let panelDone = null;
 function openPanel(o) {
   if (!hasDoc()) return false;
   if (!st) load();
@@ -1578,12 +1624,16 @@ function openPanel(o) {
   fitChart();
   doc.addEventListener('keydown', onKey);
   const x = ov.querySelector('.pf-x'); if (x && !matchTouch()) x.focus({ preventScroll: true });
+  // from the Hub's ?stats link, Back should go straight back to the Hub
+  if (panelDone) panelDone();
+  panelDone = o.link ? null : backStep(closePanel);
   emit('open');
   return true;
 }
 function closePanel() {
   if (!ov || !ov.isConnected) return false;
   ov.remove();
+  if (panelDone) { panelDone(); panelDone = null; }
   editing = false;
   G.document.removeEventListener('keydown', onKey);
   try { if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
@@ -1627,7 +1677,7 @@ const Profile = {
   version: VERSION, init, recordResult, openPanel, closePanel, onChange, setName, setAvatar, avatarSVG, reset,
   export: exportJSON, exportAll, import: importJSON, daily, cloud: cloudApi, match: matchApi,
   // game log + challenge games
-  begin, settle, abandon, cancel, used, isChallenge, challengeOn, setChallenge, challengeHTML, markHTML, confirmQuit, refreshChallenge,
+  begin, settle, abandon, cancel, used, isChallenge, challengeOn, setChallenge, challengeHTML, markHTML, confirmQuit, refreshChallenge, backStep,
   log: () => readLog(cfg.game).g.slice(), openGame: slot => readOpen()[slot || 'g'] || null, allGames,
   isOpen: () => !!(ov && ov.isConnected),
   stats: () => snapshot(),

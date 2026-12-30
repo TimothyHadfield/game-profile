@@ -86,6 +86,20 @@ come from the game's `--card --line --text --muted --accent --good --bad` variab
 fields dropped, at most 30 recent games and 120 daily days), so a hand-edited or old file can't
 break the page.
 
+### The phone's Back (2.3)
+Back closes My stats and stays in the game; closing it any other way leaves no extra step behind. Games only swap the
+file. A game that already adds its own history entry for the panel (Dominion, Hearts & Spades) is noticed and left alone.
+Opened by the Hub's `?stats` link: Back returns straight to the Hub.
+
+A game whose own sheets (Rules, a result) have no Back handling adds two lines:
+
+```js
+function openSheet(html) { …; done = Profile.backStep(closeSheet); }          // Back calls closeSheet
+function closeSheet() { …; if (done) { const d = done; done = null; d(); } }  // closed another way: steps back
+```
+Check a game: copy `tools/back-check.mjs` to its `tools/` and call it from `tests/back-ui.mjs` (example at the top of the
+file; Reversi, Backgammon and Monopoly have one). The kit's own check: `node test/back.page.mjs` (WebKit + Chrome).
+
 ## 3. Game log and challenge games (2.0)
 
 One record per game, so the Stats tab can show win rate, range, trend over time, splits (players,
@@ -112,7 +126,8 @@ Profile.settle(resumable, slot)   // on load: false = nothing to pick up, so an 
 Profile.abandon(slot)             // the player quit / threw the save away
 Profile.cancel(slot)              // ended through no fault of the player (host closed the room): never a loss
 //   begin() may be called on every redraw: same key = no-op that fills in what was missing; a finished key never reopens.
-Profile.confirmQuit(slot, { title, ok })  // -> Promise<bool>; asks only if a challenge game is open
+Profile.confirmQuit(slot, { title, ok, always })  // -> Promise<bool>; asks only if a challenge game is open;
+                                  //   always: true asks for a normal game too ("Quit this game?", no line about a loss)
 Profile.isChallenge(slot)         // turn undo / hints off; stays true on the end screen
 Profile.used("undo")              // remembered on the open record
 ```
@@ -204,6 +219,8 @@ Profile.onChange(what => { if (what === 'match') repaint(); })
 waits in the browser (`pfmatches.q`). Cost per player: ~2 writes, ~6 reads. The Hub's `syncAll()` reads what changed.
 
 ## 5. Changelog
+- **2.3.0** (2026-12-30): the phone's Back closes My stats instead of leaving the site; `Profile.backStep` for a game's
+  own sheets; `confirmQuit(slot, { always: true })`; `tools/back-check.mjs`. Games that only swap the file get the first.
 - **2.2.0** (2026-12-30): `Profile.match`, head-to-head records between friends (above). Games that only swap the file
   behave as before.
 - My stats: one average row, not two equal ones, when a game's score is its number of rounds.
