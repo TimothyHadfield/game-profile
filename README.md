@@ -232,6 +232,8 @@ itself after 4, 12, 28 and 58 s: the listen stream was seen stalling in WebKit. 
 for the other one's answer. The Rated mark goes once the match is decided.
 
 ## 5. Changelog
+- **2.4.1** (2026-12-30): the kit listens for Back as soon as the file loads, not at `Profile.init`. In laptop Chrome a game
+  whose own Back handler also closes My stats left one dead Back press. Load `profile.js` before the game's script.
 - **2.4.0** (2026-12-30): friend rating: `match.locked / live / leave / ratings`, the rating on `match.line`, a "Rated" mark,
   `confirmQuit('online')` also guards a game against a friend. Games that only swap the file behave as before.
 - **2.3.0** (2026-12-30): the phone's Back closes My stats instead of leaving the site; `Profile.backStep` for a game's

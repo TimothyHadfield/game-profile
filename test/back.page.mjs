@@ -13,6 +13,9 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = createServer(async (q, r) => {
   const p = decodeURIComponent(q.url.split('?')[0]);
   if (p === '/hub') { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('<a id="go" href="/demo.html">demo</a> <a id="stats" href="/demo.html?stats">stats</a>'); return; }
+  // early.html: a game whose own Back handler is added before Profile.init and also closes My stats (Texas Hold'em, Risk)
+  if (p === '/early') { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('<a id="go" href="/early.html">demo</a>'); return; }
+  if (p === '/early.html') { const h = await readFile(join(ROOT, 'demo.html'), 'utf8'), own = h.replace(/<script src="profile\.js[^>]*><\/script>/, m => m + "<script>addEventListener('popstate', () => { if (Profile.isOpen()) { Profile.closePanel(); history.pushState({ game: 1 }, ''); } });</script>"); r.writeHead(own === h ? 500 : 200, { 'Content-Type': 'text/html' }); r.end(own); return; }
   try { const d = await readFile(join(ROOT, p)); r.writeHead(200, { 'Content-Type': TYPES[extname(p)] || 'text/plain' }); r.end(d); } catch (e) { r.writeHead(404); r.end(); }
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -57,6 +60,12 @@ for (const engine of ['webkit', 'chromium']) {
     const n = (await see()).len; await open(); s = await see(); ok(`${engine}: a game that adds its own entry gets no second one`, s.len === n + 1, { n, s });
     s = await back(); ok(`${engine}: and its own handler still closes it`, s.at === '/demo.html' && !s.open && s.pops === 1, s);
     s = await back(); ok(`${engine}: then Back leaves`, s.at === '/hub', s);
+  });
+  await t('early handler', async () => {
+    await p.goto(BASE + '/early'); await p.click('#go'); await p.waitForFunction(() => window.Profile); await p.waitForTimeout(120);
+    await open(); s = await see(); ok(`${engine}: a game's own Back handler added before init: My stats opens`, s.open, s);
+    s = await back(); ok(`${engine}: Back closes it`, s.at === '/early.html' && !s.open, s);
+    s = await back(); ok(`${engine}: and the next Back leaves (no dead press)`, s.at === '/early', s);
   });
   await t('sheets', async () => {
     const sheet = () => p.evaluate(() => { window.openS = () => { let done; const close = () => { if (!done) return; sheets--; const d = done; done = null; d(); }; sheets++; done = Profile.backStep(close); return close; }; window.shut = openS(); });

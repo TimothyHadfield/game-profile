@@ -7,7 +7,7 @@
 (function (G) {
 'use strict';
 if (G.Profile && G.Profile.version) return;
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 const ID_KEY = 'profile:me';              // name + avatar, shared by all games on this site
 const gameKey = g => 'profile:' + g;      // one stats record per game
 const START = 1200, K_NEW = 40, K = 24, NEW_GAMES = 10, FLOOR = 100;
@@ -1755,4 +1755,5 @@ const Profile = {
   _: { expected, eloStep, cleanStats, cleanMe, hash, mulberry, addDays, dayOf, START, panelHTML, cleanLog, filterLog, summarize, wilson, better, series, statsHTML, view, MAX_LOG },
 };
 G.Profile = Profile;
+wireBack();   // now, not at init: Chrome runs listeners in the order they were added, and the kit must hear Back before the game
 })(typeof window !== 'undefined' ? window : globalThis);

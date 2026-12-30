@@ -42,7 +42,7 @@ Reviewer read the code and the Firebase SDK source; ran nothing. Line numbers ar
 **BUILT so far**
 - **Slice 1, live 2026-12-30** (kit 2.1.1): `_profile` 8a221a5, Hub 0816c25, Connect Four 9767a8b, Checkers e287bae. The Safari double send itself is still only reasoned; the fix is tested with a stub that commits and then refuses the resend.
 - **Slice 2, live 2026-12-30** (online.js stamp c3c49b24): `_online` 310a1d7, Connect Four 666e9a8, Checkers 7adaad3, Splendor 3545aff. `test/invite.browsers.mjs` plays two games on code 42 (old Connect Four and Checkers fail it).
-- **Slice 3, live 2026-12-30** (kit 2.2.0 `Profile.match`): rules block 12 + the `matches` index deployed (44 checks, 8 fail on the old rules), Connect Four build 24, Hub. `test/match.browsers.mjs`: two real browsers 1–0 / 0–1, same after reload and on a second device. The kit's own share of one game: Ann 2–3 reads, 1 write; Ben 4–5 reads, 3 writes, after the claim.
+- **Slice 3, live 2026-12-30** (kit 2.2.0 `Profile.match`): rules block 12 + the `matches` index deployed (44 checks, 8 fail on the old rules): `_profile` 5d2e3e2, `_online` 938e479, Connect Four 7dfe166 (build 24), Hub 4f30bc0. `test/match.browsers.mjs`: two real browsers 1–0 / 0–1, same after reload and on a second device. The kit's own share of one game: Ann 2–3 reads, 1 write; Ben 4–5 reads, 3 writes, after the claim.
 
 **Tim's calls (defaults built, flag in report):** friend rating separate from the computer rating (yes); leaving a rated game = loss, silence counts for nobody (yes); only standard rules rated: 7×6 Connect Four, American checkers (yes; head-to-head counts every variant).
 
