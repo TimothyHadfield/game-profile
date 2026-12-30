@@ -185,7 +185,7 @@ Profile.cloud.summary()     // [{ game, played, wins, rating, ratingN, last }] f
 **The Hub's "Me" tab** (same origin, no game loaded, no `init` needed):
 
 ```js
-<script src="profile.js?v=2.2.0"></script>
+<script src="profile.js?v=2.3.0"></script>
 const C = Profile.cloud, box = document.querySelector('#me-backup');
 function paint(i = C.info()) {
   box.innerHTML = i.user ? `Backed up · ${i.user.email} <button id="out">Sign out</button>`
@@ -215,10 +215,25 @@ Profile.match.state()        // null | { id, st: wait | on | off, std, opp, said
 Profile.match.vs(uid, game)  // { w, l, d, games }          Profile.match.rating(game) // { rating | null, n, w, l, d }
 Profile.onChange(what => { if (what === 'match') repaint(); })
 ```
+**Friend rating (2.4)**, apart from the rating against the computer: start 1200, K 40 for the first 10 games then 24,
+from the two ratings written down when the game began. What a page must also do:
+```js
+Profile.match.open({ …, away })        // away: the other seat is offline now (then leaving costs nothing)
+Profile.match.locked()                  // true = hide hints, solver, coach (also while it's still being found out)
+online.noTakeover(Profile.match.live()) // no computer may take over a seat in a game that counts
+Profile.confirmQuit('online')           // before every online.leave(): asks "Leave this game?", sends the loss first
+Profile.markHTML('online')              // the "Rated" mark        Profile.match.ratings() // every game, for the Hub
+```
+Only offer `std: true` when all of that is wired. A closed page says nothing, so that game counts for nobody.
 `std: false` = head-to-head only. `early: false` = may join a match, never start one. A result that can't be sent
 waits in the browser (`pfmatches.q`). Cost per player: ~2 writes, ~6 reads. The Hub's `syncAll()` reads what changed.
+Results are sent as transactions (plain requests), and while the page waits for something it also asks for the match
+itself after 4, 12, 28 and 58 s: the listen stream was seen stalling in WebKit. After `close()` the kit listens 30 s more
+for the other one's answer. The Rated mark goes once the match is decided.
 
 ## 5. Changelog
+- **2.4.0** (2026-12-30): friend rating: `match.locked / live / leave / ratings`, the rating on `match.line`, a "Rated" mark,
+  `confirmQuit('online')` also guards a game against a friend. Games that only swap the file behave as before.
 - **2.3.0** (2026-12-30): the phone's Back closes My stats instead of leaving the site; `Profile.backStep` for a game's
   own sheets; `confirmQuit(slot, { always: true })`; `tools/back-check.mjs`. Games that only swap the file get the first.
 - **2.2.0** (2026-12-30): `Profile.match`, head-to-head records between friends (above). Games that only swap the file

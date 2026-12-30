@@ -7,15 +7,15 @@ import fs from 'node:fs';
 
 const SRC = fs.readFileSync(process.env.PROFILE_JS || new URL('../profile.js', import.meta.url), 'utf8');
 const denied = () => Object.assign(new Error('no'), { code: 'permission-denied' });
-const tick = (n = 6) => new Promise(r => setTimeout(r, n * 5));   // x5: the first test ran out of time on a busy laptop
+const tick = async (n = 6) => { while (n--) await new Promise(r => setTimeout(r, 1)); }; // rounds, not milliseconds: a busy laptop can't outrun it
 const clone = o => JSON.parse(JSON.stringify(o));
 
 function server(pairs = [['ann', 'ben']]) {
-  const docs = new Map(), subs = [], S = { docs, w: 0, r: 0, down: false, dropAnswer: false };
+  const docs = new Map(), subs = [], S = { docs, w: 0, r: 0, down: false, mute: false, dropAnswer: false };
   let t = 100;
   const friends = (a, b) => pairs.some(p => p.includes(a) && p.includes(b));
   const net = () => { if (S.down) throw Object.assign(new Error('offline'), { code: 'unavailable' }); };
-  const put = d => { d.t = [++t, 0]; docs.set(d.id, d); S.w++; subs.filter(x => x.id === d.id).forEach(x => setTimeout(() => { S.r++; x.fn(clone(d)); }, 0)); };
+  const put = d => { d.t = [++t, 0]; docs.set(d.id, d); S.w++; if (!S.mute) subs.filter(x => x.id === d.id).forEach(x => setTimeout(() => { S.r++; x.fn(clone(d)); }, 0)); };
   S.store = () => ({
     async friends(uid) { net(); const n = pairs.filter(p => p.includes(uid)).length; S.r += Math.max(1, n); return [n, n]; },
     async list(uid, since) { net(); const out = [...docs.values()].filter(d => d.members.includes(uid) && (!since || d.t[0] > since[0])).sort((a, b) => a.t[0] - b.t[0]); S.r += Math.max(1, out.length); return clone(out); },
@@ -27,9 +27,9 @@ function server(pairs = [['ann', 'ben']]) {
       if (!friends(uid, d.members[0]) || d.p[d.members[0]].seat === m.me.seat) throw denied();
       d.members.push(uid); d.p[uid] = clone(m.me); put(d); return true;
     },
-    async get(id) { net(); S.r++; return docs.has(id) ? clone(docs.get(id)) : null; },
-    async say(id, uid, r) { net(); const d = docs.get(id); if (!d || !d.p[uid] || d.members.length < 2 || d.p[uid].say) throw denied(); d.p[uid].say = r; put(d); if (S.dropAnswer) throw denied(); /* landed, then sent again and refused */ },
-    watch(id, fn) { const x = { id, fn }; subs.push(x); if (docs.has(id)) setTimeout(() => { S.r++; fn(clone(docs.get(id))); }, 0); return () => subs.splice(subs.indexOf(x), 1); },
+    async look(id) { net(); S.r++; return docs.has(id) ? clone(docs.get(id)) : null; },
+    async say(id, uid, r) { net(); S.r++; const d = docs.get(id); if (!d || !d.p[uid] || d.members.length < 2) throw denied(); if (!d.p[uid].say) { d.p[uid].say = r; put(d); if (S.dropAnswer) throw denied(); /* landed, then sent again and refused */ } return clone(d); },
+    watch(id, fn) { const x = { id, fn }; subs.push(x); if (docs.has(id) && !S.mute) setTimeout(() => { S.r++; fn(clone(docs.get(id))); }, 0); return () => subs.splice(subs.indexOf(x), 1); },
   });
   return S;
 }
@@ -39,6 +39,7 @@ function device(srv, uid, mem = new Map()) {
   const P = G.Profile.init({ game: 'connect-four', toast: false, levels: [{ id: 'easy', name: 'Easy', rating: 1000 }] });
   const none = { changed: async () => [], txn: async () => {}, index: async () => [], addIndex: async () => {}, profile: async () => ({ name: uid, avatar: 'fox' }), setProfile: async () => {} };
   if (uid) { P.match._use(srv.store()); P.cloud._use(none, { uid, displayName: uid, isAnonymous: false }); }
+  if (P.match._.NUDGE) P.match._.NUDGE.fill(15);
   return { P, M: P.match, mem, srv, uid };
 }
 let made = 1700000000000;
@@ -60,7 +61,8 @@ test('two friends: 1-0 and 0-1, the same rating change on both devices, and afte
   assert.equal(a.M.state().res, '', 'waits for the other one'); assert.equal(a.M.state().said, 'w');
   assert.equal(a.M.vs('ben').w, 0, 'one-sided: counts for nobody yet');
   b.M.finish(id, 'l'); await tick(20);
-  assert.equal(a.M.line('Ben'), 'You 1–0 Ben'); assert.equal(b.M.line('Ann'), 'You 0–1 Ann');
+  assert.equal(a.M.line('Ben'), 'You 1–0 Ben · Rating 1220 (+20)'); assert.equal(b.M.line('Ann'), 'You 0–1 Ann · Rating 1180 (−20)');
+  assert.deepEqual(a.M.ratings(), { 'connect-four': { rating: 1220, n: 1, w: 1, l: 0, d: 0 } });
   const sa = a.M.state(), sb = b.M.state();
   assert.deepEqual([sa.res, sb.res], ['w', 'l']);
   assert.deepEqual([sa.change, sb.change], [20, -20]); // K 40, even ratings
@@ -95,6 +97,55 @@ test('the one who loses or leaves says so: the winner agrees by itself', async (
   const S = server(), a = device(S, 'ann'), b = device(S, 'ben'), id = newId();
   await play(a, b, id, null, 'l');
   assert.equal(a.M.state().res, 'w'); assert.equal(b.M.state().res, 'l');
+});
+
+test('leaving is a loss, sent first; not when the other one is away, and not once the game is over', async () => {
+  const S = server(), a = device(S, 'ann'), b = device(S, 'ben'); let id = newId();
+  await play(a, b, id, null, null); await b.M.leave(); await tick(20);
+  assert.deepEqual([a.M.state().res, b.M.state().res], ['w', 'l']); assert.equal(a.M.rating('connect-four').rating, 1220);
+  const w = S.w; await b.M.leave(); await a.M.leave(); assert.equal(S.w, w, 'nothing more to say');
+  id = newId(); await play(a, b, id, null, null); open(b, id, 1, { away: true }); await b.M.leave(); await tick(20);
+  assert.equal(b.M.state().said, ''); assert.equal(a.M.state().res, '', 'the other one was gone: nobody loses');
+  open(b, id, 1); assert.equal(b.M.live(), true, 'back again');
+});
+
+test('the one who leaves (the page closes the match at once) still gets the result; then Rated is gone on the other page', async () => {
+  const S = server(), a = device(S, 'ann'), b = device(S, 'ben'), id = newId();
+  await play(a, b, id, null, null); assert.match(a.P.markHTML('online'), /Rated/);
+  await b.M.leave(); b.M.close(); await tick(20);
+  assert.equal(b.M.state(), null); assert.deepEqual([b.M.rating('connect-four').rating, b.M.rating('connect-four').n], [1180, 1]);
+  assert.equal(a.M.state().res, 'w'); assert.equal(a.P.markHTML('online'), '', 'decided: the rest is against the computer');
+});
+
+test('a stalled news stream: joining, the result and a friend who left still get through', async () => {
+  const S = server(), a = device(S, 'ann'), b = device(S, 'ben'); let id = newId(); S.mute = true;
+  await play(a, b, id, null, null); await tick(60); assert.deepEqual([a.M.state().st, b.M.state().st], ['on', 'on']);
+  a.M.finish(id, 'w'); b.M.finish(id, 'l'); await tick(60);
+  assert.deepEqual([a.M.state().res, b.M.state().res], ['w', 'l']);
+  id = newId(); await play(a, b, id, null, null); await tick(60); await b.M.leave(); b.M.close(); open(a, id, 0, { away: true }); await tick(60);
+  assert.equal(a.M.state().res, 'w'); assert.equal(b.M.rating('connect-four').n, 2);
+});
+
+test('back online on the same page: the result is sent without a reload', async () => {
+  const S = server(), a = device(S, 'ann'), b = device(S, 'ben'), id = newId();
+  await play(a, b, id, null, null); S.down = true; b.M.finish(id, 'l'); await tick(4); S.down = false; await tick(80);
+  assert.equal(b.M.state().res, 'l'); assert.equal(a.M.state().res, 'w');
+});
+
+test('leaving while offline: the page goes on, the loss is sent on the next visit', async () => {
+  const S = server(), a = device(S, 'ann'), b = device(S, 'ben'), id = newId();
+  await play(a, b, id, null, null); S.down = true; await b.M.leave(); S.down = false;
+  const b2 = device(S, 'ben', b.mem); await b2.M.sync(); await tick(20);
+  assert.equal(b2.M.vs('ann').l, 1); assert.equal(a.M.state().res, 'w');
+});
+
+test('no help from the first moment until the result; never for a guest', async () => {
+  const S = server(), a = device(S, 'ann'), b = device(S, 'ben'), id = newId();
+  assert.equal(a.M.locked(), false); open(a, id, 0); assert.equal(a.M.locked(), true, 'still finding out');
+  open(b, id, 1); await tick(20); assert.equal(a.M.locked(), true); assert.equal(a.P.markHTML('online'), '<span class="pf-mark">Rated</span>'); assert.equal(a.P.markHTML(), '');
+  a.M.finish(id, 'w'); b.M.finish(id, 'l'); await tick(20); assert.equal(a.M.locked(), false);
+  const g = device(S, null); g.M.open({ id: newId(), seat: 0, v: '', std: true }); assert.equal(g.M.locked(), false);
+  const L = server([]), c = device(L, 'cyd'); open(c, newId(), 0); await tick(10); assert.equal(c.M.locked(), false, 'nobody to play');
 });
 
 test('unrated rules count head-to-head, not for the rating', async () => {
