@@ -13,6 +13,34 @@
 4. **For now a rating counts only games vs the computer levels** (default; Tim's call to change). Games vs people are unrated until phase 4.
 5. **Phase 4 (later, own plan step): Elo vs people + head-to-head + invites.** Needs `online.js` to reuse the Google sign-in instead of its own anonymous app per game (today a seat's uid differs per game and device: `online.js:246-262`), each player writing their own start rating into their own `joins` doc (host can't forge), team games excluded, leaving a rated room = loss, 1/(n−1) weight for the winner too, invites checked against the room's `hostUid`. Strangers from Find players: unrated by default (Tim's call).
 
+## PHASE 4 REVISED (plan review 2026-12-30) — overrules point 5 above and the Elo/Invite text below. NOTHING OF PHASE 4 IS BUILT YET
+Reviewer read the code and the Firebase SDK source; ran nothing. Line numbers are from that day.
+
+**Design**
+1. **Do NOT move online.js onto the Google sign-in.** It would replace the Google login (`online.js:258` signs in anonymously before auth restores), break rejoining (`:552`), put two devices of one account on one seat (`:487`, `:579`), and kill rooms on sign-out (`profile.js:983`). Seats stay anonymous. Signed-in players also write to a shared `matches/{matchId}` from the kit's existing Google app. `matchId` = game + code + the room's `createdAt` (online.js only exposes it). Each player claims with their own Google uid; the second claim requires an accepted friendship. Guest or old build = never claims = unrated.
+2. **Each player writes only their own `say` (w/l/d) and starting rating;** it counts only when both agree, else "waiting for <name>". Must also be sent on resume (Checkers skips a game first seen finished after a reload, `app.js:668`).
+3. **Log key = `matchId`, not the room code.** Codes repeat: `begin()` refuses a key equal to the last finished one (`profile.js:361`), so Splendor records nothing (`app.js:527`): a live bug, about 1 in 90 back-to-back online games. Also `Connect_Four/js/app.js:341`, `Checkers/js/app.js:1032`, `Splendor/js/app.js:526`.
+4. **No help in rated games:** Connect Four `strict()` excludes online (`app.js:150`; hint `:453`, solver chips `:556`); Checkers coach (`:1677`).
+5. **No computer may finish a rated game:** away seats go to a computer after 60 s (`online.js:1165-1182`); set `turnTimeoutSec: 0` once both claimed. Leaving writes your own loss first (a host leaving deletes the room, `:1318`; Connect Four then cancels, `:760`).
+6. **No opponent uids in the log** (`cleanGame` drops them, `profile.js:255-277`, `:873`) and no friend results as `ed` (`eloOf` adds every `ed` to the computer rating, `:150`). Read both from `matches`.
+
+**Double profile write** (cause reasoned, not measured): WebKit drops the write stream, Firestore resends, the resend is an update with a new `createdAt`, refused by `firestore.rules:260`; `ensureProfile` runs first (`profile.js:914`), so that whole first backup fails until the next sync. Fix: on refusal re-read and accept the doc if it exists; a profile error must not block the backup. Same flaw in `makeCode` (`Hub/index.html:1544`); match writes need the same handling.
+
+**Cost:** rating + head-to-head = +4 writes, ~+10 reads per game, beside ~86 writes for the room itself; ~210 games a day before the 20,000-write cap. `matches` query (`array-contains` + `updatedAt`) needs a composite index.
+
+**Cut:** multiplayer Elo (Splendor waits), the invite inbox (a shared link instead), the `hostUid` invite check.
+
+**Build order** (each ships live; every test seen failing on old code first; rules + index deployed before code that uses them)
+| Slice | Where | Proof |
+|---|---|---|
+| 1. Profile-write fix | kit, Hub, Connect Four, Checkers | stub commits, then refuses the resend: backup still finishes; same for `makeCode` |
+| 2. `matchId`, log key fix, "Invite" share link (`?join=42&t=…`) | Connect Four, Checkers; key fix in Splendor | two games in a row on code 42 give two records; stale link to a reused code refused; 393 px lobby |
+| 3. `matches` rules + index, head-to-head | Connect Four + Hub | emulator refuses non-friend, anonymous, writing the other's `say`, changing your own; two browsers: 1–0 / 0–1, same after reload and on a second device |
+| 4. Friend rating | Connect Four + Hub | both devices agree; one-sided or conflicting results change nothing; leave = loss; hint hidden; old build or guest unrated |
+| 5. Same wiring | Checkers, then Stratego, Battleship | repeat 3–4; `cost.mjs` before and after |
+
+**Tim's calls (defaults built, flag in report):** friend rating separate from the computer rating (yes); leaving a rated game = loss, silence counts for nobody (yes); only standard rules rated: 7×6 Connect Four, American checkers (yes; head-to-head counts every variant).
+
 ## What already exists (measured from the code, 2026-12-18)
 - `_profile` 2.0 keeps a **local Elo against the computer levels** (`init({levels:[{id,name,rating}]})`, `Profile.levelRating`, only challenge-switch-independent rated games vs listed levels). Level ratings come from measured games between levels (README §1). Games without rated levels pass `elo:false`.
 - Every game logs results locally (`gamelog:<game>`), with mode, level, players, opponents, challenge flag.
