@@ -13,7 +13,7 @@
 4. **For now a rating counts only games vs the computer levels** (default; Tim's call to change). Games vs people are unrated until phase 4.
 5. **Phase 4 (later, own plan step): Elo vs people + head-to-head + invites.** Needs `online.js` to reuse the Google sign-in instead of its own anonymous app per game (today a seat's uid differs per game and device: `online.js:246-262`), each player writing their own start rating into their own `joins` doc (host can't forge), team games excluded, leaving a rated room = loss, 1/(n−1) weight for the winner too, invites checked against the room's `hostUid`. Strangers from Find players: unrated by default (Tim's call).
 
-## PHASE 4 REVISED (plan review 2026-12-30) — overrules point 5 above and the Elo/Invite text below. NOTHING OF PHASE 4 IS BUILT YET
+## PHASE 4 REVISED (plan review 2026-12-30) — overrules point 5 above and the Elo/Invite text below. see "BUILT so far" below
 Reviewer read the code and the Firebase SDK source; ran nothing. Line numbers are from that day.
 
 **Design**
@@ -41,6 +41,8 @@ Reviewer read the code and the Firebase SDK source; ran nothing. Line numbers ar
 
 **BUILT so far**
 - **Slice 1, live 2026-12-30** (kit 2.1.1): `_profile` 8a221a5, Hub 0816c25, Connect Four 9767a8b, Checkers e287bae. The Safari double send itself is still only reasoned; the fix is tested with a stub that commits and then refuses the resend.
+- **Slice 2, live 2026-12-30** (online.js stamp c3c49b24): `_online` 310a1d7, Connect Four 666e9a8, Checkers 7adaad3, Splendor 3545aff. `test/invite.browsers.mjs` plays two games on code 42 (old Connect Four and Checkers fail it).
+- **Slice 3, live 2026-12-30** (kit 2.2.0 `Profile.match`): rules block 12 + the `matches` index deployed (44 checks, 8 fail on the old rules), Connect Four build 24, Hub. `test/match.browsers.mjs`: two real browsers 1–0 / 0–1, same after reload and on a second device. The kit's own share of one game: Ann 2–3 reads, 1 write; Ben 4–5 reads, 3 writes, after the claim.
 
 **Tim's calls (defaults built, flag in report):** friend rating separate from the computer rating (yes); leaving a rated game = loss, silence counts for nobody (yes); only standard rules rated: 7×6 Connect Four, American checkers (yes; head-to-head counts every variant).
 
