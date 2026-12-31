@@ -38,6 +38,10 @@ Firestore free tier: 1 GiB stored, 20k writes and 50k reads a day. Per player: ~
 - Google sign-in popup on iPhone Safari from GitHub Pages: worked for Mystery Face; check on Tim's phone once.
 - If Safari wipes the sign-in too, one tap is needed to get data back (not zero actions, but no export).
 - Two devices finishing games offline at the same time: merge by id handles it (test it).
+- **2.5.0 (2026-12-31), after the code review:** the merge could shrink totals on a second sign-in; fixed (README section 4,
+  "Merging"). Checked in Node on a stand-in for the cloud, old and new kits side by side, 1,500 random mixes. **NOT verified:**
+  the live Google account, two real devices, a browser. Known: a phone still on 2.4.3 keeps its own old faults until its
+  games are updated; what it sends up small is put right by the first 2.5.0 device that syncs.
 
 ## Questions for Tim (recommended answers)
 a. Back up to the cloud under your Google account? · recommended: yes.

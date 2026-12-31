@@ -51,6 +51,7 @@ Profile.recordResult({ mode: "computer", level: "easy", won: true | false | null
 //   won: null = a game with no winner of mine (pass-and-play), counted as played only.
 //   level must be one of init's levels for the game to be rated. extra = anything your tests need.
 //   date ("YYYY-MM-DD") + quiet: bring in older games without banners.
+//   daily without a date: counts for the day its begin({ daily: true }) was first called, so past midnight is fine.
 
 Profile.openPanel({ tab: "levels" | "awards" | "daily", edit }) / Profile.closePanel() / Profile.isOpen()
 Profile.stats()        // a copy: games, wins, losses, draws, streak, bestStreak, byMode, byLevel, elo, ach, daily, recent, name, avatar
@@ -159,13 +160,19 @@ Not signed in = no network at all, exactly as before. The game itself needs **no
 - Sync: on load and ~1.5 s after each result: pull docs changed since the last visit (`updatedAt >`), merge by
   record id, then push the queued months + stats in one transaction. A device behind another pulls first.
   Offline: the queue stays in storage and goes later. Nothing is ever deleted in the cloud.
-- A wiped/new browser takes the cloud's stats as they are; a browser with its own games adds the other
-  device's games one by one (never double-counted: records have unique ids).
+- **Merging (2.5)**: every game counts once (records have unique ids), and nothing ever goes down: totals, bests, days,
+  awards and the rating's starting offset are the larger of what this browser and the cloud can show for. A blank browser
+  ends with the cloud's numbers, a browser with its own games with both. If the merge made the totals larger than the
+  cloud's (an older kit had sent smaller ones), they are sent back without waiting for a new game. Two devices that each
+  played *before* the log existed (2.0) are the exception: those old games have no ids, so the larger side counts, never
+  the sum. `reset()` empties this browser only: with a backup, the next sync brings the games back.
 - Budget guard: each browser stops at 1,500 reads / 300 writes a day (free tier: 50k / 20k) and resumes tomorrow.
 - **Rating**: each rated game's record carries its rating change `ed` (its level is `l`). Rating shown =
   1200 + each device's pre-2.1 offset (once, `stats.elo.base`) + the sum of `ed` over the merged log, so every
   device shows the same number. Start, K and which games are rated are unchanged.
-- Tests: `npm test` (merge, two devices offline, chunks, budget, signed out, rating); emulator page test:
+- Tests: `npm test` (merge, two devices offline, chunks, budget, signed out, rating; `test/mix.test.mjs`: this kit and
+  2.4.3 side by side on two devices, plus random mixes, `ROUNDS=1500 SEED=7` for more; `PROFILE_JS=test/old/profile-2.4.3.js`
+  runs them on the old kit); emulator page test:
   from `_online`, `firebase emulators:exec --only firestore,auth --project th-board-games "node <kit>/test/emulator.page.mjs"`
   (`?emu=host:authPort:firestorePort` in a page's address points it at the emulators).
 
@@ -232,6 +239,11 @@ itself after 4, 12, 28 and 58 s: the listen stream was seen stalling in WebKit. 
 for the other one's answer. The Rated mark goes once the match is decided.
 
 ## 5. Changelog
+- **2.5.0** (2026-12-31): totals can no longer shrink or double. Signing in on a second device keeps the first one's games
+  from before the log; games not opened since an old kit are brought up to date before `syncAll()` sends them; two tabs of
+  one game both count; the Daily streak is right when days were played on two devices; an abandoned challenge Daily is a
+  loss on its own day; a Daily finished after midnight counts for the day it began; a game that ends during a sync is
+  sent with the next one. Works next to 2.4.3 on another device. Games only swap the file.
 - **2.4.3** (2026-12-30): a game's own menu that closes with `history.back()` just as a kit box opens (Checkers: Game >
   New game) no longer closes that box. The kit watches the game's `history.back()` / `go()` calls and waits for them
   (0.5 s at most), so only the phone's Back closes a box. Same for My stats opened from such a menu.
