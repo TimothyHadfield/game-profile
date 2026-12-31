@@ -18,12 +18,13 @@ function server() {
   const S = { docs, offline: false, during: null, writes: 0 };
   const net = () => { if (S.offline) throw Object.assign(new Error('offline'), { code: 'unavailable' }); };
   S.adapter = () => ({
-    async changed(g, uid, since) { net(); const pre = `${g}/${uid}/`; return [...docs].filter(([k, v]) => k.startsWith(pre) && (!since || v.t[0] > since[0])).map(([k, v]) => ({ id: k.slice(pre.length), ...v })); },
+    async changed(g, uid, since) { net(); const pre = `${g}/${uid}/`; return [...docs].filter(([k, v]) => k.startsWith(pre) && (!since || v.t[0] > since[0] || (v.t[0] === since[0] && v.t[1] > since[1]))).map(([k, v]) => ({ id: k.slice(pre.length), ...v })); },
     async txn(g, uid, fn) {
       net(); const staged = [];
       await fn(async id => { const v = docs.get(`${g}/${uid}/${id}`); return v ? { id, ...v } : null; }, (id, o) => staged.push([id, o]));
+      const t = [Math.floor(clock.getTime() / 1000), ++tick];
       if (S.during) { const f = S.during; S.during = null; f(); }
-      const t = [++tick, 0]; staged.forEach(([id, o]) => { S.writes++; docs.set(`${g}/${uid}/${id}`, { data: o.data, n: o.n, more: o.more || 0, by: o.by || '', t }); });
+      staged.forEach(([id, o]) => { S.writes++; docs.set(`${g}/${uid}/${id}`, { data: o.data, n: o.n, more: o.more || 0, by: o.by || '', t }); });
     },
     async index(uid) { net(); return idx.get(uid) || []; },
     async addIndex(uid, g) { net(); idx.set(uid, [...new Set([...(idx.get(uid) || []), g])]); },
@@ -208,4 +209,126 @@ test('random mixes: totals never go down, never pass the games really played, an
     const msg = `seed ${seed}: ${log.join(' ')}`, R = D.map(d => d.P.stats());
     for (const s of R) { assert.deepEqual([s.games, s.wins], [played, won], msg); assert.equal(s.elo.rating, R[0].elo.rating, msg); assert.equal(s.streak, R[0].streak, msg); assert.equal(s.elo.games, played, msg); assert.equal(s.byLevel.hard.g, played, msg); }
   }
+});
+
+// ---- 2.5.1: a game that is in a total but not in the cloud's records (critic, 2026-12-31) ----
+const drop = P => P.cloud._use(null, null);                                   // the login is gone (expired, storage cleaned), nobody signed out
+const race = async (P, srv, o) => { srv.during = () => play(P, true, o); await P.cloud.sync(); };   // a game ends while the last one is being sent
+/** Everybody syncs, twice; then one more game each, several rounds: totals after every round. */
+async function rounds(devs, srv, n = 3) {
+  const seen = [];
+  for (let k = 0; k < n; k++) { play(devs[k % devs.length]); pass(10); for (let j = 0; j < 2; j++) await sync(...devs); seen.push(devs.map(d => d.stats().games)); }
+  return seen;
+}
+const same = (n, from, devs) => Array.from({ length: n }, (_, k) => Array(devs).fill(from + k));
+
+test('12a: a game the old kit left out of the backup (it ended during a sync): counted once, after the update too', async () => {
+  at(18); const srv = server(), ma = new Map(), mb = new Map();
+  let A = await signIn(page(ma, OLD), srv), B = await signIn(page(mb, OLD), srv);
+  play(A); await race(A, srv); assert.equal(srv.recs().length, 1, 'left out');
+  at(18, 20); A = await signIn(page(ma), srv); B = await signIn(page(mb), srv); await sync(A, B, A, B);
+  assert.deepEqual([A.stats().games, B.stats().games, srv.recs().length], [2, 2, 2]);
+  assert.deepEqual(await rounds([A, B], srv, 4), same(4, 3, 2));
+});
+
+test('12a2: the same, but the old kit sent a total with that game in it, and the other device already took it over', async () => {
+  for (const first of ['A', 'B']) {
+    clock = new Date(2026, 10, 30, 12); const srv = server(), ma = new Map(), mb = new Map();
+    let A = await signIn(page(ma, OLD), srv); play(A); await race(A, srv);
+    at(1); play(A); await A.cloud.sync();               // December: the total says 3, November's second game has no record
+    assert.deepEqual([srv.stats().games, srv.recs().length], [3, 2]);
+    let B; if (first === 'B') { B = await signIn(page(mb), srv); assert.equal(B.stats().games, 3); play(B); await sync(B); A = await signIn(page(ma), srv); }
+    else { A = await signIn(page(ma), srv); B = await signIn(page(mb), srv); play(B); }
+    await sync(A, B, A, B);
+    assert.deepEqual([first, A.stats().games, B.stats().games, srv.stats().games, srv.recs().length], [first, 4, 4, 4, 4]);
+    assert.deepEqual(await rounds([A, B], srv, 4), same(4, 5, 2));
+  }
+});
+
+test('12b: the login drops, a game is played, the same account signs in again: counted once', async () => {
+  for (const kit of [NEW, OLD]) {
+    at(18); const srv = server(), ma = new Map(); let A = await signIn(page(ma, kit), srv); const B = await signIn(page(new Map()), srv);
+    play(A); await A.cloud.sync(); await sync(B); drop(A); play(A); at(18, 20);
+    A = await signIn(page(ma), srv); await sync(A, B, A, B);
+    assert.deepEqual([A.stats().games, B.stats().games, srv.recs().length], [2, 2, 2]);
+    assert.deepEqual(await rounds([A, B], srv, 4), same(4, 3, 2));
+  }
+});
+
+test('12c: a game ends during the sync on Dec 31, the next one in January; signing out and in adds nothing', async () => {
+  for (const kit of [NEW, OLD]) {
+    at(31, 10); const srv = server(), ma = new Map(); let A = await signIn(page(ma, kit), srv); play(A); await race(A, srv);
+    clock = new Date(2027, 0, 1, 10); play(A); await A.cloud.sync();
+    A = await signIn(page(ma), srv); await A.cloud.signOut(); await signIn(A, srv); await sync(A);
+    const B = await signIn(page(new Map()), srv);
+    assert.deepEqual([A.stats().games, B.stats().games, srv.recs().length], [3, 3, 3]);
+    assert.deepEqual(await rounds([A, B], srv, 4), same(4, 4, 2));
+  }
+});
+
+test('12d: a game played on both sides of a month change without a connection, while the other device brings its old history', async () => {
+  clock = new Date(2026, 10, 30, 12); const srv = server(), A = await signIn(page(new Map()), srv), H = page(withPast());
+  play(A); await sync(A); srv.offline = true; play(A); at(1); play(A); srv.offline = false;
+  await signIn(H, srv); play(H); await sync(H, A, H, A);
+  for (const P of [A, H]) assert.deepEqual(tot(P), [204, 124, 80]);
+  assert.equal(srv.recs().length, 34);
+});
+
+test('12e: a month too big for one document: games go in and out of the second part, none twice, none lost', async () => {
+  at(1); const t0 = Math.round(clock.getTime() / 1000), srv = server(), size = P => P.cloud._.PART_MAX;
+  const g = Array.from({ length: 2600 }, (_, k) => ({ i: 'm' + k, e: t0 + k * 300, s: t0 + k * 300 - 200, u: 200, r: k % 4 ? 'w' : 'l', m: 'computer', l: 'hard', n: 4, ed: 0, sc: 100000 + k, os: [100001, 100002, 100003], sd: 'seed-' + k, v: 'a variant with a long name, to fill the month', x: { alpha: 100000 + k, beta: 'some words here' } }));
+  const ma = new Map([['gamelog:demo', JSON.stringify({ v: 1, g })], ['profile:demo', JSON.stringify({ games: 2600, wins: 1950, losses: 650, elo: { rating: 1000, mig: 1 } })]]);
+  at(20); const A = await signIn(page(ma), srv);
+  assert.ok(srv.docs.get('demo/u1/2026-12').more >= 1, 'more than one part'); for (const [, v] of srv.docs) assert.ok(v.data.length <= size(A) + 2);
+  const B = await signIn(page(new Map()), srv); assert.deepEqual(tot(B), [2600, 1950, 650]);
+  drop(B); play(B); pass(5); play(A); await race(A, srv); await signIn(B, srv); await sync(A, B, A, B);
+  assert.deepEqual([tot(A), tot(B)], [[2603, 1953, 650], [2603, 1953, 650]]); assert.equal(srv.recs().length, 2603);
+  assert.deepEqual(await rounds([A, B], srv, 3), same(3, 2604, 2)); assert.equal(srv.recs().length, 2606);
+  const writes = srv.writes; await sync(A, B, A, B); assert.equal(srv.writes, writes, 'nothing left to send');
+});
+
+test('12f: after the update the backup is checked once, for reads only; then a visit costs one read again', async () => {
+  at(18); const srv = server(), ma = new Map(); let A = await signIn(page(ma, OLD), srv); play(A); await A.cloud.sync();
+  const writes = srv.writes; A = await signIn(page(ma), srv); await sync(A); assert.equal(srv.writes, writes);
+  await sync(A); const r = A.cloud.info().today.reads; await sync(A); assert.ok(A.cloud.info().today.reads - r <= 1);
+});
+
+test('random devices: 2 or 3 of them, old and new kits, tabs, no connection, dropped logins, sign-outs, games during a sync, months changing', async () => {
+  const seedAll = Number(process.env.SEED || 1), count = Number(process.env.ROUNDS || 60), allNew = process.env.ALLNEW === '1', bad = [];
+  for (let seed = seedAll; seed < seedAll + count; seed++) {
+    let x = seed * 104729; const rnd = n => { x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff; return (x >> 8) % n; };
+    clock = new Date(2026, 10, 20 + rnd(9), 12); const srv = server(), old0 = rnd(3) ? 0 : 40 + rnd(100), log = [], mixed = !allNew && seed % 2 === 0;
+    let played = old0, won = old0 ? 25 : 0;
+    const D = Array.from({ length: 2 + rnd(2) }, (_, k) => ({ k, mem: k || !old0 ? new Map() : new Map([['profile:demo', past(old0, 25, 1350, 30)]]), kit: mixed && rnd(2) ? OLD : NEW, on: false, low: k ? 0 : old0 }));
+    for (const d of D) { d.P = page(d.mem, d.kit); d.tab = null; }
+    const said = () => `seed ${seed}: ${log.join(' ')}`;
+    const check = d => { if (d.kit !== NEW) return; const s = page(d.mem, NEW, { init: false }).cloud.summary()[0] || { played: 0, wins: 0 };
+      if (s.played < d.low) bad.push('down ' + said()); if (s.played > played || s.wins > won) bad.push(`${s.played}/${played} ` + said()); d.low = s.played; };
+    const game = (d, P) => { const w = rnd(3) > 0; played++; if (w) won++; play(P, w); log.push(d.k + (P === d.tab ? 't' : '') + (w ? 'W' : 'L')); };
+    const syncs = async (d, P = d.P) => { if (!d.on) { d.on = true; await signIn(P, srv); } else await P.cloud.sync(); };
+    for (let n = 0; n < 45 && !bad.length; n++) {
+      const d = D[rnd(D.length)], what = rnd(20); pass(60 + rnd(2600));
+      if (what < 8) game(d, d.tab && rnd(2) ? d.tab : d.P);
+      else if (what < 13) { await syncs(d); log.push(d.k + 's'); }
+      else if (what < 15) { srv.during = () => game(d, d.P); await syncs(d); srv.during = null; log.push(d.k + 'race'); }
+      else if (what < 16) { srv.offline = !srv.offline; log.push(srv.offline ? 'off' : 'net'); }
+      else if (what < 17) { drop(d.P); d.on = false; if (d.tab) drop(d.tab); log.push(d.k + 'drop'); }
+      else if (what < 18) { await d.P.cloud.signOut(); d.on = false; if (d.tab) drop(d.tab); log.push(d.k + 'out'); }
+      else if (what < 19 && d.kit !== NEW) continue;   // two tabs of 2.4.3 lose games by themselves (test 7), before any update
+      else if (what < 19) { d.tab = d.tab ? null : page(d.mem, d.kit); if (d.tab && d.on) await signIn(d.tab, srv); log.push(d.k + (d.tab ? 'tab' : 'close')); }
+      else { d.kit = NEW; d.tab = null; d.P = page(d.mem); if (d.on) await signIn(d.P, srv); log.push(d.k + 'up'); }
+      check(d);
+    }
+    srv.offline = false;
+    for (const d of D) { d.kit = NEW; d.tab = null; d.P = page(d.mem); await signIn(d.P, srv); d.on = true; check(d); }
+    for (let k = 0; k < 2; k++) for (const d of D) { await d.P.cloud.sync(); check(d); }
+    for (const d of D) { pass(60); played++; won++; play(d.P); }
+    for (let k = 0; k < 2; k++) for (const d of D) { await d.P.cloud.sync(); check(d); }
+    const R = D.map(d => d.P.stats()), N = (await signIn(page(new Map()), srv)).stats();
+    for (const s of [...R, N]) if (s.games !== played || s.wins !== won || s.byLevel.hard.g !== played || s.elo.rating !== R[0].elo.rating) { bad.push(`end ${s.games}/${played} w${s.wins}/${won} ` + said()); break; }
+    if (srv.recs().length !== played - old0 + Math.min(old0, 30)) bad.push(`records ${srv.recs().length} ` + said());
+    if (bad.length && !process.env.ALLBAD) break;
+    if (bad.length) { console.log(bad.splice(0)[0].slice(0, 400)); process.exitCode = 1; }
+  }
+  assert.deepEqual(bad, []);
 });

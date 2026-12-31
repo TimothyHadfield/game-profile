@@ -42,6 +42,11 @@ Firestore free tier: 1 GiB stored, 20k writes and 50k reads a day. Per player: ~
   "Merging"). Checked in Node on a stand-in for the cloud, old and new kits side by side, 1,500 random mixes. **NOT verified:**
   the live Google account, two real devices, a browser. Known: a phone still on 2.4.3 keeps its own old faults until its
   games are updated; what it sends up small is put right by the first 2.5.0 device that syncs.
+- **2.5.1 (2026-12-31), after an outside critic:** 2.5.0 (never in a game) added a game again at every sync when it was in the
+  totals but not in the cloud's records. Now months the cloud may lack are always sent along (README section 4). Checked in
+  Node: the critic's three cases, a month too big for one document, 1,000 random runs of 2-3 devices (every total exact).
+  **Known:** games that two open tabs of 2.4.3 had already lost from the totals before the update stay lost there (their
+  records are in the log). **NOT verified:** as above.
 
 ## Questions for Tim (recommended answers)
 a. Back up to the cloud under your Google account? · recommended: yes.

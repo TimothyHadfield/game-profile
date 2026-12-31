@@ -7,7 +7,7 @@
 (function (G) {
 'use strict';
 if (G.Profile && G.Profile.version) return;
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 const ID_KEY = 'profile:me';              // name + avatar, shared by all games on this site
 const gameKey = g => 'profile:' + g;      // one stats record per game
 const START = 1200, K_NEW = 40, K = 24, NEW_GAMES = 10, FLOOR = 100;
@@ -123,6 +123,8 @@ function cleanStats(o) {
     r: ['w', 'l', 'd', 'p'].includes(x.r) ? x.r : 'p', score: x.score == null ? null : num(x.score, null), elo: x.elo == null ? null : num(x.elo, null),
   }));
   d.first = typeof o.first === 'string' && DAY_RE.test(o.first) ? o.first : '';
+  // owe (2.5.1): games in these totals that their device hasn't sent a record of yet: { device: [how many, they ended by then] }
+  if (isObj(o.owe)) Object.keys(o.owe).slice(0, 20).forEach(k => { const v = Array.isArray(o.owe[k]) ? o.owe[k] : [], n = cnt(v[0]), t = cnt(v[1]); if (n && t) (d.owe || (d.owe = {}))[String(k).slice(0, 24)] = [n, t]; });
   return d;
 }
 const saveMe = () => write(ID_KEY, me);
@@ -724,9 +726,12 @@ const isTs = t => Array.isArray(t) && t.length === 2 && t.every(v => Number.isIn
 function cloudState() {
   const o = isObj(read(CLOUD_KEY)) ? read(CLOUD_KEY) : {};
   const s = { dev: typeof o.dev === 'string' && /^[a-z0-9]{6,16}$/.test(o.dev) ? o.dev : '', uid: str(o.uid, 128, ''), on: o.on ? 1 : 0,
-    all: str(o.all, 128, ''), pn: str(o.pn, 60, ''), idx: [], pull: {}, q: {}, day: str(o.day, 10, ''), r: cnt(o.r), w: cnt(o.w), last: num(o.last, 0) };
+    all: str(o.all, 128, ''), pn: str(o.pn, 60, ''), idx: [], pull: {}, sent: {}, q: {}, day: str(o.day, 10, ''), r: cnt(o.r), w: cnt(o.w), last: num(o.last, 0) };
   if (Array.isArray(o.idx)) s.idx = o.idx.filter(v => typeof v === 'string').slice(0, 200);
   if (isObj(o.pull)) Object.keys(o.pull).forEach(g => { if (isTs(o.pull[g])) s.pull[g] = o.pull[g]; });
+  // sent[game][month] = mark of the month's records here when all of them were in the cloud. An older kit drops this
+  // when it saves (a page still open with it), and then everything is checked again.
+  if (isObj(o.sent)) Object.keys(o.sent).forEach(g => { if (!isObj(o.sent[g])) return; s.sent[g] = {}; Object.keys(o.sent[g]).forEach(m => { if (MONTH_RE.test(m) && typeof o.sent[g][m] === 'string') s.sent[g][m] = o.sent[g][m].slice(0, 20); }); });
   if (isObj(o.q)) Object.keys(o.q).forEach(g => { if (Array.isArray(o.q[g])) s.q[g] = o.q[g].filter(m => m === '*' || MONTH_RE.test(m)).slice(0, 600); });
   return s;
 }
@@ -736,7 +741,7 @@ function devId() { const s = cloudState(); if (!s.dev) { s.dev = (Math.random().
 
 // ---- the queue: months (and '*' = stats only) still to send, per game; kept in storage, so offline is fine ----
 function cloudMark(g, ends) {
-  const s = cloudState(); if (!s.on) return;
+  const s = cloudState(); if (!s.on && !s.uid) return;   // login lost, not signed out: it still goes in the queue
   const q = s.q[g] || (s.q[g] = []);
   (ends.length ? ends.map(monthOf) : ['*']).forEach(m => { if (!q.includes(m)) q.push(m); });
   saveCloud(s); cloudSoon();
@@ -766,6 +771,15 @@ function packMonth(m, recs) {
 }
 const parseRecs = t => { try { const a = JSON.parse(t); return Array.isArray(a) ? a.map(cleanGame).filter(Boolean) : []; } catch (e) { return []; } };
 
+/** The months of a log, each with a mark that changes when one of its records does. */
+function monthMarks(L) {
+  const by = {}; L.g.forEach(q => { const m = monthOf(q.e); (by[m] || (by[m] = [])).push(q); });
+  Object.keys(by).forEach(m => { by[m] = by[m].length + '.' + hash(by[m].map(q => JSON.stringify(q)).sort().join()).toString(36); });
+  return by;
+}
+/** Months of game g with something the cloud may not have. */
+const unsentMonths = (g, L, s) => { const by = monthMarks(L), ok = s.sent[g] || {}; return Object.keys(by).filter(m => by[m] !== ok[m]); };
+
 const sumUp = recs => { const s = blankStats(); recs.forEach(q => tally(s, q)); return s; };
 /** Raises the totals in a to those in b. Both count games this player really played, so neither may pull the other down. */
 function atLeast(a, b) {
@@ -790,7 +804,12 @@ function winRuns(list) {
  *  says whether this device's and the cloud's are the same ones. So there are two honest counts: ours + the records we
  *  lacked, and the cloud's + the records it lacks. The larger one is taken, and no number goes below what either side
  *  had. Never doubled: such games of two devices are not added up.
- *  from = { by: the device that wrote the stats, sure: month => are all the cloud's records of that month in recs }.
+ *  Since 2.5.1 a total sent to the cloud (exact: 1) only holds games whose records are there too, or says how many aren't
+ *  (owe). An older kit's total may hold games without a record, unsaid; when one is taken over, the surplus is noted as
+ *  owed by its device, so the record isn't counted again when it comes after all. Only games that ended before that total
+ *  was written can be owed: the surplus may just as well be games from before the log, which never get a record.
+ *  from = { by: the device that wrote the stats, t: when (seconds), sure: month => are all the cloud's records of that month in recs,
+ *  wrote: month => the device that wrote it, first: nothing here was ever checked against the cloud }.
  *  Returns { n: new games, more: the cloud's stats lack something we have }. */
 function mergeIn(g, recs, cloudStats, from) {
   from = from || {};
@@ -803,6 +822,7 @@ function mergeIn(g, recs, cloudStats, from) {
   const unsent = L.g.filter(q => { const c = there.get(q.i); return c ? left(c) && !left(q) : sure(monthOf(q.e)); });
   const have = new Map(L.g.map(q => [q.i, q])), fresh = [];
   let own = own0, changed = false, newWins = 0;
+  const owe = Object.assign({}, S.owe), wrote = from.wrote || (() => '');
   // a record made from another copy's old list of recent games (z), of a game our totals already hold?
   const oldest = S.recent.length >= MAX_RECENT ? S.recent[S.recent.length - 1].t : '';
   const counted = q => {
@@ -820,16 +840,27 @@ function mergeIn(g, recs, cloudStats, from) {
     }
     if (L.cut && q.e <= L.cut) return;   // rolled into totals here already
     L.g.push(q); have.set(q.i, q); fresh.push(q);
-    if (!counted(q)) { tally(S, q); if (q.r === 'w') newWins++; }
+    if (counted(q)) return;
+    const who = wrote(monthOf(q.e)), o = owe[who];
+    if (o && !left(q) && q.e <= o[1]) { if (o[0] > 1) owe[who] = [o[0] - 1, o[1]]; else delete owe[who]; return; }   // our totals have this one already
+    tally(S, q); if (q.r === 'w') newWins++;
   });
   let more = false, c = null, streak = S.streak + newWins;
   if (cloudStats) {
     c = cleanStats(cloudStats);
-    const raw = cleanStats(c), add = unsent.filter(q => !q.z), skip = new Set(unsent.map(q => q.i));
+    const raw = cleanStats(c), exact = !!cloudStats.exact, skip = new Set(unsent.map(q => q.i));
+    let add = unsent.filter(q => !q.z && !left(q)).sort((x, y) => x.e - y.e);
     migrate(c, blankLog(), from.by || 'old');   // written by a kit before 2.1: that device's old rating
+    const cloudOwn = c.games - L.old.g - sumUp(L.g.filter(q => !skip.has(q.i))).games;
+    // which of our unsent games does that total hold already?
+    if (exact) { const o = (c.owe || {})[dev]; if (o) { let n = o[0]; add = add.filter(q => !(n > 0 && q.e <= o[1] && n--)); } }
+    else if (from.by === dev) add = [];   // our own total from before the update: every game here was in it
+    else if (from.first && cloudOwn > own0 && cloudOwn - own0 <= add.length) add = add.slice(cloudOwn - own0);
     const theirs = cleanStats(c); add.forEach(q => tally(theirs, q));
-    const cloudOwn = c.games - sumUp(L.g.filter(q => !skip.has(q.i))).games;
     if (blank ? theirs.games >= S.games : theirs.games > S.games) {
+      Object.keys(owe).forEach(k => delete owe[k]);
+      if (exact) Object.assign(owe, c.owe); else if (from.by !== dev) owe[from.by || 'old'] = [theirs.games - S.games, from.t || Math.round(Date.now() / 1000)];
+      delete owe[dev];
       ['games', 'wins', 'losses', 'draws', 'byMode', 'byLevel'].forEach(k => { S[k] = theirs[k]; });
       const mine = new Set(S.recent.map(q => JSON.stringify(q)));
       S.recent = S.recent.concat(c.recent.filter(q => !mine.has(JSON.stringify(q)))).sort((x, y) => (x.t < y.t ? 1 : x.t > y.t ? -1 : 0)).slice(0, MAX_RECENT);
@@ -851,6 +882,7 @@ function mergeIn(g, recs, cloudStats, from) {
     S.streak = w.broke ? w.cur : Math.max(w.cur, streak);
     S.bestStreak = Math.max(S.bestStreak, w.best, S.streak);
   }
+  if (Object.keys(owe).length) S.owe = owe; else delete S.owe;
   L.g.sort((a, b) => a.e - b.e);
   syncElo(S, L);
   writeLog(g, L); write(gameKey(g), S);
@@ -925,31 +957,48 @@ function spend(r, w, dry) {
 async function pullGame(g) {
   const k = cloudId(g); if (!k || !cuser) return 0;
   spend(1, 0, true);
-  const since = cloudState().pull[g];
-  const docs = await adapter.changed(k, cuser.uid, since);
+  const s0 = cloudState(), first = !s0.sent[g];
+  let since = first ? undefined : s0.pull[g];   // the first time with 2.5.1: look at everything once
+  let docs = await adapter.changed(k, cuser.uid, since);
   spend(Math.max(1, docs.length), 0);
-  if (!docs.length) return 0;
-  let recs = [], stats = null, by = '', top = since;
-  const got = new Set(), bad = new Set();
+  if (!docs.length) { if (first) { const s = cloudState(); s.sent[g] = {}; queueUnsent(g, s); saveCloud(s); } return 0; }
+  // another device wrote new totals, and a month here isn't sent yet but not among the changed ones: which of its games are new?
+  const dev = devId(), mine = readLog(g);
+  if (since && docs.some(d => d.id === 'stats' && d.by !== dev) && unsentMonths(g, mine, s0).some(m => !docs.some(d => d.id.slice(0, 7) === m))) {
+    since = undefined; docs = await adapter.changed(k, cuser.uid, since); spend(Math.max(1, docs.length), 0);
+  }
+  let recs = [], stats = null, by = '', at = 0, top = since;
+  const got = new Map(), bad = new Set();
   docs.forEach(d => {
     if (tsAfter(d.t, top)) top = d.t;
-    if (d.id === 'stats') { try { stats = JSON.parse(d.data); by = d.by; } catch (e) { /* bad doc: skip */ } return; }
-    got.add(d.id.slice(0, 7)); recs = recs.concat(parseRecs(d.data));
+    if (d.id === 'stats') { try { stats = JSON.parse(d.data); by = d.by; at = d.t ? d.t[0] : 0; } catch (e) { /* bad doc: skip */ } return; }
+    got.set(d.id.slice(0, 7), d.by); recs = recs.concat(parseRecs(d.data));
     try { if (!Array.isArray(JSON.parse(d.data))) throw new Error('bad'); } catch (e) { bad.add(d.id.slice(0, 7)); }
   });
-  const r = mergeIn(g, recs, stats, { by, sure: m => !bad.has(m) && (!since || got.has(m)) });
+  const r = mergeIn(g, recs, stats, { by, t: at, first, sure: m => !bad.has(m) && (!since || got.has(m)), wrote: m => got.get(m) || '' });
   const s = cloudState(); if (top) s.pull[g] = top;
+  // a month whose records here are all in the cloud, just the same, is done; the rest goes in the queue
+  const there = new Map(recs.map(q => [q.i, JSON.stringify(q)])), L = readLog(g), marks = monthMarks(L), ok = s.sent[g] || (s.sent[g] = {});
+  const differ = new Set(L.g.filter(q => there.get(q.i) !== JSON.stringify(q)).map(q => monthOf(q.e)));
+  got.forEach((who, m) => { if (marks[m] && !bad.has(m) && !differ.has(m)) ok[m] = marks[m]; });
+  queueUnsent(g, s);
   if (r.more && !s.q[g]) s.q[g] = ['*'];   // an older kit on another device sent smaller totals: put the full ones back
   saveCloud(s);
   return r.n;
 }
+/** Every month with a game the cloud may lack goes in the queue: a total never goes up without its records. */
+function queueUnsent(g, s) {
+  unsentMonths(g, readLog(g), s).forEach(m => { const q = s.q[g] || (s.q[g] = []); if (!q.includes(m)) q.push(m); });
+}
 /** Send game g's queued months + its stats in one transaction (merged with what the cloud has). */
 async function pushGame(g) {
   const k = cloudId(g); if (!k || !cuser) return false;
-  const months = (cloudState().q[g] || []).slice(); if (!months.length) return false;
+  const s0 = cloudState(); if (!(s0.q[g] || []).length) return false;
+  queueUnsent(g, s0); saveCloud(s0);
+  const months = s0.q[g].slice();
   const real = months.filter(m => m !== '*');
   spend(1 + real.length, 1 + real.length, true);
-  const L = readLog(g), S = cleanStats(read(gameKey(g))), dev = devId(), since = cloudState().pull[g];
+  const L = readLog(g), S = cleanStats(read(gameKey(g))), dev = devId(), since = cloudState().pull[g], marks = monthMarks(L);
   const sent = (m, l, t) => JSON.stringify(m === '*' ? t : l.g.filter(q => monthOf(q.e) === m)), before = months.map(m => sent(m, L, S));
   let reads = 0, writes = 0;
   await adapter.txn(k, cuser.uid, async (get, put) => {
@@ -968,12 +1017,13 @@ async function pushGame(g) {
         put(p.id, j ? { data: p.data, n: p.n, by: dev } : { data: p.data, n: p.n, more, by: dev }); writes++;
       }
     }
-    put('stats', { data: JSON.stringify(S), by: dev }); writes++;
+    put('stats', { data: JSON.stringify(Object.assign({}, S, { exact: 1 })), by: dev }); writes++;
   });
   spend(reads, writes);
   // a game that ended while this was being sent stays in the queue
   const L2 = readLog(g), S2 = cleanStats(read(gameKey(g)));
   const s = cloudState(); s.q[g] = (s.q[g] || []).filter(m => { const k = months.indexOf(m); return k < 0 || sent(m, L2, S2) !== before[k]; }); if (!s.q[g].length) delete s.q[g];
+  const ok = s.sent[g] || (s.sent[g] = {}); real.forEach(m => { if (marks[m]) ok[m] = marks[m]; });
   if (!s.idx.includes(k)) { await adapter.addIndex(cuser.uid, k); spend(0, 1); s.idx.push(k); }
   s.last = Date.now(); saveCloud(s);
   return true;
@@ -1063,7 +1113,7 @@ function authChanged(u) {
   cuser = u ? { uid: u.uid, name: u.displayName || '', email: u.email || '' } : null;
   const s = cloudState();
   if (cuser) {
-    if (s.uid !== cuser.uid) { s.uid = cuser.uid; s.pull = {}; s.q = {}; s.all = ''; s.pn = ''; s.idx = []; }   // another account: start over
+    if (s.uid !== cuser.uid) { s.uid = cuser.uid; s.pull = {}; s.sent = {}; s.q = {}; s.all = ''; s.pn = ''; s.idx = []; }   // another account: start over
     s.on = 1; saveCloud(s);
     if (was !== cuser.uid) runSync(false);
   } else { if (s.on) { s.on = 0; saveCloud(s); } setStatus('signed-out'); }
@@ -1086,7 +1136,7 @@ function signIn() {
 }
 async function signOut() {
   if (fb) { try { await fb.U.signOut(fb.auth); } catch (e) { /* ignore */ } }
-  const s = cloudState(); s.on = 0; s.uid = ''; s.pull = {}; s.q = {}; s.all = ''; s.pn = ''; s.idx = []; saveCloud(s);
+  const s = cloudState(); s.on = 0; s.uid = ''; s.pull = {}; s.sent = {}; s.q = {}; s.all = ''; s.pn = ''; s.idx = []; saveCloud(s);
   cuser = null; setStatus('signed-out');
   return { ok: true };
 }

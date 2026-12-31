@@ -165,7 +165,10 @@ Not signed in = no network at all, exactly as before. The game itself needs **no
   ends with the cloud's numbers, a browser with its own games with both. If the merge made the totals larger than the
   cloud's (an older kit had sent smaller ones), they are sent back without waiting for a new game. Two devices that each
   played *before* the log existed (2.0) are the exception: those old games have no ids, so the larger side counts, never
-  the sum. `reset()` empties this browser only: with a backup, the next sync brings the games back.
+  the sum. **A total never goes up without its records (2.5.1):** the browser keeps a mark per month whose records are all in
+  the cloud (`pfcloud`, `sent`), and every other month goes along with the totals. The stats doc then carries `exact: 1`;
+  `owe: { device: [how many, ended by] }` in it counts games an older kit put in its totals without sending the record, so
+  that record isn't counted twice when it comes. `reset()` empties this browser only: with a backup, the next sync brings the games back.
 - Budget guard: each browser stops at 1,500 reads / 300 writes a day (free tier: 50k / 20k) and resumes tomorrow.
 - **Rating**: each rated game's record carries its rating change `ed` (its level is `l`). Rating shown =
   1200 + each device's pre-2.1 offset (once, `stats.elo.base`) + the sum of `ed` over the merged log, so every
@@ -239,6 +242,10 @@ itself after 4, 12, 28 and 58 s: the listen stream was seen stalling in WebKit. 
 for the other one's answer. The Rated mark goes once the match is decided.
 
 ## 5. Changelog
+- **2.5.1** (2026-12-31): a game that was in the totals but not among the cloud's records (it ended during a sync on 2.4.3,
+  or was played after the login had dropped, or around a month change) was added again at every later sync. Now it is sent
+  and counted once. The first visit after the update reads each game's backup once in full (reads only). 2.5.0 was never in
+  a game. Games only swap the file.
 - **2.5.0** (2026-12-31): totals can no longer shrink or double. Signing in on a second device keeps the first one's games
   from before the log; games not opened since an old kit are brought up to date before `syncAll()` sends them; two tabs of
   one game both count; the Daily streak is right when days were played on two devices; an abandoned challenge Daily is a
