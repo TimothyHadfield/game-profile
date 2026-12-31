@@ -29,7 +29,7 @@ function server() {
       // like Firestore: if a doc read in the transaction changed before the commit, run it again
       for (let tries = 0; ; tries++) {
         const staged = [], seen = new Map();
-        const get = async id => { ops.r++; const k = `${g}/${uid}/${id}`, v = docs.get(k); seen.set(k, v); await null; return v ? { id, ...v } : null; };
+        const get = async id => { if (staged.length) throw new Error('Firestore transactions require all reads to be executed before all writes.'); ops.r++; const k = `${g}/${uid}/${id}`, v = docs.get(k); seen.set(k, v); await null; return v ? { id, ...v } : null; };
         const put = (id, o) => { staged.push([id, o]); };
         await fn(get, put);
         if ([...seen].some(([k, v]) => docs.get(k) !== v)) { if (tries > 4) throw new Error('contention'); continue; }
@@ -226,4 +226,19 @@ test('another account on the same browser starts over (pull all, push all)', asy
   assert.equal(A.P.cloud.user, null); assert.equal(A.P.log().length, 1, 'games stay on the device');
   A.P.cloud._use(srv.adapter(), { ...USER, uid: 'u2' }); await A.P.cloud.sync();
   assert.ok(srv.docs.has('demo/u2/stats'));
+});
+
+test('several months waiting at once all go up, and a new device gets every game (2.5.2)', async () => {
+  const srv = server(), A = device();
+  for (let m = 0; m < 4; m++) { play(A.P, true); play(A.P, false); pass(31 * 24 * 60); }
+  assert.equal(new Set(A.P.log().map(q => A.P.cloud._.monthOf(q.e))).size, 4, 'the games are in four months');
+  A.P.cloud._use(srv.adapter(), USER);
+  assert.equal((await A.P.cloud.sync()).status, 'ok');
+  assert.deepEqual(A.P.cloud._.state().q, {}, 'nothing left waiting');
+  const B = device(); B.P.cloud._use(srv.adapter(), USER); await B.P.cloud.sync();
+  assert.deepEqual(ids(B.P), ids(A.P)); assert.equal(B.P.stats().games, 8);
+  // and again after months without internet
+  srv.offline = true; for (let m = 0; m < 3; m++) { play(A.P, true); pass(31 * 24 * 60); }
+  srv.offline = false; assert.equal((await A.P.cloud.sync()).status, 'ok');
+  await B.P.cloud.sync(); assert.equal(B.P.stats().games, 11); assert.equal(B.P.log().length, 11);
 });

@@ -7,7 +7,7 @@
 (function (G) {
 'use strict';
 if (G.Profile && G.Profile.version) return;
-const VERSION = '2.5.1';
+const VERSION = '2.5.2';
 const ID_KEY = 'profile:me';              // name + avatar, shared by all games on this site
 const gameKey = g => 'profile:' + g;      // one stats record per game
 const START = 1200, K_NEW = 40, K = 24, NEW_GAMES = 10, FLOOR = 100;
@@ -1006,10 +1006,14 @@ async function pushGame(g) {
     const sd = await get('stats'); reads++;
     // another device wrote after our last pull: pull first (its games must be counted here), then try again
     if (sd && sd.by !== dev && tsAfter(sd.t, since)) { const e = new Error('behind'); e.code = 'behind'; throw e; }
+    const cloud = [];   // Firestore refuses a read after a write: read every month first, then write
     for (const m of real) {
       const main = await get(m); reads++;
       let remote = main ? parseRecs(main.data) : [];
       for (let j = 2; main && j <= main.more + 1; j++) { const p = await get(`${m}_${j}`); reads++; if (p) remote = remote.concat(parseRecs(p.data)); }
+      cloud.push({ m, main, remote });
+    }
+    for (const { m, main, remote } of cloud) {
       const parts = packMonth(m, mergeRecs(remote, L.g.filter(q => monthOf(q.e) === m)));
       const more = Math.max(parts.length - 1, main ? main.more : 0);
       for (let j = 0; j <= more; j++) {

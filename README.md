@@ -242,6 +242,9 @@ itself after 4, 12, 28 and 58 s: the listen stream was seen stalling in WebKit. 
 for the other one's answer. The Rated mark goes once the match is decided.
 
 ## 5. Changelog
+- **2.5.2** (2026-12-31): the backup failed on every try when games from two or more months were waiting (since 2.1: months were
+  read and written in turn, and Firestore refuses a read after a write). The games stayed on the device; now they go up. The
+  test servers enforce that rule now. 2.5.1 was never in a game. Games only swap the file.
 - **2.5.1** (2026-12-31): a game that was in the totals but not among the cloud's records (it ended during a sync on 2.4.3,
   or was played after the login had dropped, or around a month change) was added again at every later sync. Now it is sent
   and counted once. The first visit after the update reads each game's backup once in full (reads only). 2.5.0 was never in

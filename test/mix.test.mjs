@@ -17,11 +17,13 @@ function server() {
   const docs = new Map(), idx = new Map(), prof = new Map(); let tick = 0;
   const S = { docs, offline: false, during: null, writes: 0 };
   const net = () => { if (S.offline) throw Object.assign(new Error('offline'), { code: 'unavailable' }); };
-  S.adapter = () => ({
+  // strict: like Firestore, no read after a write. 2.4.3 breaks that with two months waiting; the mixes below take it that its
+  // history went up month by month, so it gets a server that lets it through.
+  S.adapter = (strict = true) => ({
     async changed(g, uid, since) { net(); const pre = `${g}/${uid}/`; return [...docs].filter(([k, v]) => k.startsWith(pre) && (!since || v.t[0] > since[0] || (v.t[0] === since[0] && v.t[1] > since[1]))).map(([k, v]) => ({ id: k.slice(pre.length), ...v })); },
     async txn(g, uid, fn) {
       net(); const staged = [];
-      await fn(async id => { const v = docs.get(`${g}/${uid}/${id}`); return v ? { id, ...v } : null; }, (id, o) => staged.push([id, o]));
+      await fn(async id => { if (strict && staged.length) throw new Error('Firestore transactions require all reads to be executed before all writes.'); const v = docs.get(`${g}/${uid}/${id}`); return v ? { id, ...v } : null; }, (id, o) => staged.push([id, o]));
       const t = [Math.floor(clock.getTime() / 1000), ++tick];
       if (S.during) { const f = S.during; S.during = null; f(); }
       staged.forEach(([id, o]) => { S.writes++; docs.set(`${g}/${uid}/${id}`, { data: o.data, n: o.n, more: o.more || 0, by: o.by || '', t }); });
@@ -42,7 +44,7 @@ function page(mem, src = NEW, extra = {}) {
   if (extra.init !== false) G.Profile.init(Object.assign({ game: 'demo', levels: LEVELS, toast: false, daily: true, now: () => clock }, extra));
   return G.Profile;
 }
-const signIn = async (P, srv) => { P.cloud._use(srv.adapter(), USER); await P.cloud.sync(); return P; };
+const signIn = async (P, srv, strict = P.version !== '2.4.3') => { P.cloud._use(srv.adapter(strict), USER); await P.cloud.sync(); return P; };
 const sync = async (...ps) => { for (const p of ps) { const r = await p.cloud.sync(); assert.equal(r.ok, true, p.cloud.info().error); } };
 const play = (P, won = true, o = {}) => { P.begin({ level: 'hard', players: 2, challenge: false }); pass(5); return P.recordResult({ mode: 'computer', level: 'hard', won, ...o }); };
 const tot = P => { const s = P.stats(); return [s.games, s.wins, s.losses]; };
@@ -331,4 +333,15 @@ test('random devices: 2 or 3 of them, old and new kits, tabs, no connection, dro
     if (bad.length) { console.log(bad.splice(0)[0].slice(0, 400)); process.exitCode = 1; }
   }
   assert.deepEqual(bad, []);
+});
+
+test('2.5.2: an old kit that could never send its several months; after the update every game is there, once', async () => {
+  at(18); const srv = server(), mem = withPast(), o = page(mem, OLD); play(o);
+  await signIn(o, srv, true);
+  assert.equal(o.cloud.status, 'error'); assert.equal(srv.docs.size, 0, 'nothing went up with 2.4.3');
+  const F = page(new Map()); play(F, false); await signIn(F, srv);           // meanwhile a game on the phone
+  const A = page(mem); play(A); await signIn(A, srv); await sync(F, A, F, A);
+  for (const P of [A, F]) assert.deepEqual(tot(P), [203, 122, 81]);
+  assert.equal(srv.stats().games, 203); assert.equal(A.log().length, F.log().length);
+  assert.equal(A.stats().elo.rating, F.stats().elo.rating);
 });

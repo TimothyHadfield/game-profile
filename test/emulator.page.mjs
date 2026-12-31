@@ -77,6 +77,25 @@ try {
   ok(a3.ids.length === 3 && a3.stats.games === 3 && b3.stats.games === 3, 'game from B reaches A, counted once');
   ok(a3.stats.elo.rating === b3.stats.elo.rating, `same rating on both (${a3.stats.elo.rating})`);
 
+  // 4b. three months of games waiting at once (2.5.2): all go up in one transaction, a new browser gets them all
+  const SUB2 = SUB + '-m', ctxM = await browser.newContext(), M = await open(ctxM);
+  await M.evaluate(() => {
+    const now = Math.floor(Date.now() / 1000), g = [0, 1, 2].map(k => ({ i: 'm' + k, e: now - k * 31 * 86400, r: 'w', l: 'easy', m: 'computer' }));
+    const key = 'gamelog:demo';
+    localStorage.setItem(key, JSON.stringify({ v: 1, g, old: { g: 0, w: 0, l: 0, d: 0 } }));
+    localStorage.setItem(key.replace('gamelog:', 'profile:'), JSON.stringify({ games: 3, wins: 3 }));
+  });
+  await M.reload(); await M.waitForFunction(() => window.Profile && Profile.cloud);
+  await M.evaluate(sub => Profile.cloud._emuSignIn(sub, 'Emu Months'), SUB2);
+  await M.evaluate(() => Profile.cloud.sync());
+  const m1 = await state(M);
+  ok(m1.ids.length === 3 && m1.status === 'ok', `three months sent at once (games ${m1.ids.length}, status ${m1.status})`);
+  const ctxN = await browser.newContext(), N = await open(ctxN);
+  await N.evaluate(sub => Profile.cloud._emuSignIn(sub, 'Emu Months'), SUB2);
+  await N.evaluate(() => Profile.cloud.sync());
+  const m2 = await state(N);
+  ok(m2.ids.length === 3 && m2.stats.games === 3, `a new browser gets all three months (${m2.ids.length})`);
+
   // 5. the account panel shows the backup line
   await A.evaluate(() => Profile.openPanel({ edit: true }));
   await A.waitForSelector('.pf-cloud');
